@@ -15,23 +15,17 @@ screen = context.simple_framebuffer(size,components=4)
 screen.use()
 context.blend_func = gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA
 
-vertex = '''#version 330
-in vec3 position;
-in vec2 texcoord;
-out vec2 uv;
-uniform mat4 transform;
-void main(){
-    uv = texcoord;
-    gl_Position = transform*vec4(position,1.0);
-}
-'''
-program = context.program(vertex_shader=vertex,fragment_shader=Path('studio.frag').read_text())
+program = context.program(vertex_shader=Path('studio.vert').read_text(),fragment_shader=Path('studio.frag').read_text())
+program['projection'].write((build/'projection.bin').read_bytes())
 meshes={}
-for path in build.glob('*.bin'):
+for path in build.glob('*.mesh'):
     buffer=context.buffer(path.read_bytes())
-    meshes[path.stem]=context.vertex_array(program,[(buffer,'3f 2f','position','texcoord')])
+    exposure=path.with_suffix('.ao')
+    brightness=context.buffer(exposure.read_bytes() if exposure.exists() else np.ones(buffer.size//40,'f4'))
+    meshes[path.stem]=context.vertex_array(program,[(buffer,'3f 3f 2f 2f','position','normal','texcoord','surface'),
+                                                    (brightness,'1f','exposure')],context.buffer(path.with_suffix('.tri').read_bytes()))
 textures={}
-for path in build.glob('*.png'):
+for path in [build/'title.png',*build.glob('wrap*.png')]:
     image=Image.open(path).convert('RGBA').transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     texture=context.texture(image.size,4,image.tobytes())
     texture.build_mipmaps()
@@ -51,17 +45,18 @@ def draw(number):
     program['burst'].value=scene['burst']
     program['mode'].value=0
     program['transform'].write(identity)
-    meshes['postcard'].render()
+    meshes['title'].render()
     context.enable(gl.DEPTH_TEST|gl.BLEND)
-    for shape,texture,matrix in scene['layers']:
+    for shape,matrix in scene['layers']:
         program['transform'].write(np.array(matrix,dtype='f4'))
-        program['mode'].value={'sleeve':1,'filling':2,'postcard':3}[shape]
-        textures[texture].use()
+        program['mode'].value=1
+        if shape in textures:
+            textures[shape].use()
         meshes[shape].render()
     context.disable(gl.DEPTH_TEST)
     program['mode'].value=4
     program['transform'].write(identity)
-    meshes['postcard'].render()
+    meshes['title'].render()
     return screen.read(components=3)
 
 if proof:

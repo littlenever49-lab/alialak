@@ -1,5 +1,8 @@
 #version 330
 in vec2 uv;
+in vec3 localPoint,worldPoint,worldNormal;
+in float shade,visibility;
+flat in int material;
 out vec4 result;
 uniform sampler2D artwork;
 uniform float clock,phase,flash;
@@ -15,6 +18,63 @@ float hash(vec2 coord){
 }
 float bell(float offset,float width){
     return exp(-offset*offset/(width*width));
+}
+float noiseAt(vec2 point){
+    vec2 cell=floor(point),part=fract(point);
+    part=part*part*(3.-2.*part);
+    return mix(mix(hash(cell),hash(cell+vec2(1,0)),part.x),mix(hash(cell+vec2(0,1)),hash(cell+1.),part.x),part.y);
+}
+vec3 illuminate(){
+    vec3 normal=normalize(worldNormal);
+    vec3 eye=normalize(vec3(0.,0.,8.)-worldPoint);
+    if(dot(normal,eye)<0.) normal=-normal;
+    vec2 detail=localPoint.xy+localPoint.z*vec2(.69,.42);
+    float grain=noiseAt(detail*304.);
+    float mottling=.51*noiseAt(detail*26.)+.31*noiseAt(detail*69.)+.18*grain;
+    float gloss=.24;
+    vec3 albedo=vec3(.98,.78,.43);
+    if(material==1){
+        albedo=texture(artwork,uv).rgb;
+        gloss=.28+.24*albedo.r;
+    }else if(material==2){
+        gloss=.96;
+    }else if(material==3){
+        float mark=sin((uv.x*4.2-uv.y*4.8)*6.28+.22*noiseAt(uv*35.));
+        float roast=smoothstep(.54,.74,mottling+.18*smoothstep(.73,1.,mark));
+        albedo=mix(vec3(1.,.83,.55),vec3(.32,.099,.026),roast)*(.85+.26*grain);
+        gloss=.042;
+    }else if(material==4){
+        float sear=smoothstep(.27,.73,mottling+.12*sin(uv.x*53.+uv.y*29.));
+        albedo=mix(vec3(.99,.63,.286),vec3(.21,.045,.009),sear)*(.68+grain*.52);
+        gloss=.2;
+    }else if(material==5){
+        albedo=vec3(.93,.034,.009)+vec3(.09,.042,.019)*mottling;
+        gloss=.62;
+    }else if(material==6){
+        albedo=mix(vec3(.086,.29,.009),vec3(.65,.91,.086),mottling+.1*uv.y);
+        albedo+=.18*bell(uv.x-.5,.018);
+    }else if(material==7){
+        albedo=mix(vec3(.71,.91,.34),vec3(.079,.35,.024),smoothstep(.66,.74,uv.y));
+    }else if(material==8){
+        albedo=mix(vec3(.94,.79,.86),vec3(.54,.09,.32),smoothstep(.25,.82,uv.y));
+    }else if(material==9){
+        albedo=vec3(1.,.94,.76);gloss=.38;
+    }else if(material==10){
+        albedo=vec3(.28,.073,.057)+pow(1.-max(0.,dot(eye,normal)),2.)*.67;gloss=1.7;
+    }else if(material==11){
+        albedo=vec3(.92,.087,.016);gloss=.86;
+    }
+    if(material==3 || material==4) normal=normalize(normal+vec3(grain-.5,mottling-.5,0.)*.44);
+    vec3 reflection=reflect(-eye,normal);
+    vec3 key=normalize(vec3(-.6+.33*sin(clock*1.8),.84,.64));
+    float lighting=.46+.63*max(0.,dot(normal,key))+.18*max(0.,normal.z);
+    vec3 light=albedo*shade*lighting*(.29+.76*sqrt(visibility));
+    float stripe=bell(reflection.x+.8+.09*sin(clock*2.),.115)*smoothstep(-.36,.25,reflection.z);
+    float softbox=pow(max(0.,dot(reflection,key)),26.);
+    float edge=pow(1.-max(0.,dot(normal,eye)),2.6);
+    light+=gloss*(.62*stripe+softbox+.39*bell(reflection.x-.68,.21)*smoothstep(.22,.48,reflection.z))*vec3(1.,.89,.8);
+    light+=edge*mix(vec3(1.,.28,.056),vec3(.63,.75,1.),smoothstep(-.12,.71,normal.x))*.94;
+    return light;
 }
 float sparks(vec2 coord,float scale,float speed){
     vec2 cell=coord*scale-vec2(.38,speed)*clock;
@@ -61,37 +121,13 @@ void main(){
         float energy=sparks(point,3.9,1.83)*.82;
         vec3 color=vec3(1.,.81,.45);
         float opacity=energy+flash*.29;
-        if(burst){
-            float arc=point.y+.91-.25*sin(3.4*point.x+clock*3.5)-point.x*.25;
-            float width=.19+.103*sin(point.x*3.3-clock*2.);
-            float stripe=arc/width;
-            if(abs(stripe)<1.){
-                color=vec3(.68,.034,.009)+vec3(.27,.076,.01)*stripe;
-                color+=honey*(bell(stripe-.78,.1)+bell(stripe+.88,.043)+.4*bell(stripe+.32,.13));
-                color+=.5*bell(stripe-.83,.045);
-                opacity=.95;
-            }
-        }
         result=vec4(color,opacity);
         return;
     }
-    vec4 sampleColor=texture(artwork,uv);
-    if(sampleColor.a<.24)discard;
-    vec3 color=sampleColor.rgb;
-    if(mode==1){
-        if(!gl_FrontFacing)discard;
-        float angle=(uv.x-.5)*6.283185;
-        float spot=angle+.17*sin(clock*2.3+uv.y*1.1);
-        float gold=smoothstep(.2,.78,color.r);
-        color*=.59+.57*cos(angle-.18)+.08*sin(uv.y*4.+clock*2.);
-        float rim=bell(spot-1.26,.14)+.82*bell(spot+1.31,.17);
-        color+=rim*vec3(.99,.36,.081)+bell(spot+.77,.24)*vec3(.14,.11,.125);
-        color+=vec3(.13,.087,.065)*bell(spot-.68,.145)+gold*bell(spot+.42,.21)*.23;
-        color+=vec3(.23,.16,.13)*bell(uv.y-.988,.005);
-        color+=.035*(hash(floor(uv*vec2(1670.,800.)))-.5);
-    } else if(mode==2){
-        color*=.94+.11*sin(uv.x*3.14)+.048*sin(clock*3.+uv.x*7.);
-        color+=vec3(.26,.07,.025)*bell(uv.x-.04,.12);
+    if(material==0){
+        result=texture(artwork,uv);
+        if(result.a<.24)discard;
+    }else{
+        result=vec4(illuminate()+grain*.018,1.);
     }
-    result=vec4(color+grain*.016,sampleColor.a);
 }

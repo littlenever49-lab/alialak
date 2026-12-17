@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lions Grill · 360°</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 48%,#aa1923,#4e0714 57%,#19050c 96%);color:#ffe6b3;font:15px system-ui}
+canvas{display:block;width:100vw;height:100dvh;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+nav{position:fixed;bottom:max(4vh,16px);left:50%;transform:translateX(-50%);display:flex;gap:8px;white-space:nowrap}
+button{border:1px solid #e7bd7a70;background:#300b11d9;color:inherit;font:inherit;padding:12px 16px;border-radius:24px;cursor:pointer}
+button:hover,button:focus-visible{background:#ffdc9b;color:#30161c}header{position:fixed;top:4vh;text-align:center;width:100%;pointer-events:none;letter-spacing:1px}
+@media(max-height:440px){header{display:none}nav{bottom:4px}button{font-size:12px;padding:8px}}
+</style>
+<header>Вращай пальцем или мышью</header><canvas aria-label="Шаурма Lions Grill в 3D"></canvas>
+<nav><button id="front">Спереди</button><button id="topView">Сверху</button><button id="back">Сзади</button></nav>
+<script>
+const canvas=document.querySelector('canvas');
+const gl=canvas.getContext('webgl2',{antialias:true,alpha:true});
+if(!gl) document.querySelector('header').textContent='Для просмотра нужен WebGL 2';
+const program=gl.createProgram();
+function attach(kind,source){
+  const shader=gl.createShader(kind);
+  gl.shaderSource(shader,source);gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(program,shader);
+}
+attach(gl.VERTEX_SHADER,`@vert@`);
+attach(gl.FRAGMENT_SHADER,`@frag@`);
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+function data(target,text){
+  const bytes=Uint8Array.from(atob(text),value=>value.charCodeAt(0));
+  gl.bindBuffer(target,gl.createBuffer());gl.bufferData(target,bytes,gl.STATIC_DRAW);
+  return bytes.byteLength;
+}
+function attribute(name,components,stride,offset){
+  const id=gl.getAttribLocation(program,name);
+  gl.enableVertexAttribArray(id);gl.vertexAttribPointer(id,components,gl.FLOAT,false,stride,offset);
+}
+data(gl.ARRAY_BUFFER,'@mesh@');
+attribute('position',3,40,0);attribute('normal',3,40,12);attribute('texcoord',2,40,24);attribute('surface',2,40,32);
+data(gl.ARRAY_BUFFER,'@ao@');attribute('exposure',1,4,0);
+const count=data(gl.ELEMENT_ARRAY_BUFFER,'@tri@')/4;
+const uniform=name=>gl.getUniformLocation(program,name);
+gl.uniform1i(uniform('mode'),1);
+gl.enable(gl.DEPTH_TEST);
+let pitch=23,yaw=-14;
+function show(horizontal,vertical){
+  yaw=horizontal;pitch=Math.max(-90,Math.min(90,vertical));
+  const scale=Math.min(2,devicePixelRatio);
+  const width=Math.round(canvas.clientWidth*scale),height=Math.round(canvas.clientHeight*scale);
+  if(canvas.width!==width || canvas.height!==height){canvas.width=width;canvas.height=height;}
+  gl.viewport(0,0,width,height);
+  const focus=Math.min(4.42,6.1*width/height);
+  gl.uniformMatrix4fv(uniform('projection'),false,[focus*height/width,0,0,0,0,focus,0,0,0,0,-1.002,-1,0,0,7.816,8]);
+  const rotation=new DOMMatrix().rotateAxisAngle(1,0,0,pitch).rotateAxisAngle(0,1,0,yaw);
+  gl.uniformMatrix4fv(uniform('transform'),false,rotation.toFloat32Array());
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_INT,0);
+}
+const artwork=new Image();
+artwork.onload=()=>{
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,artwork);gl.generateMipmap(gl.TEXTURE_2D);
+  show(yaw,pitch);
+  window.onresize=()=>show(yaw,pitch);
+  canvas.onpointerdown=event=>canvas.setPointerCapture(event.pointerId);
+  canvas.onpointermove=event=>{if(canvas.hasPointerCapture(event.pointerId))show(yaw+event.movementX*.65,pitch+event.movementY*.5)};
+  document.querySelector('#front').onclick=()=>show(0,12);
+  document.querySelector('#back').onclick=()=>show(180,18);
+  document.querySelector('#topView').onclick=()=>show(0,89);
+};
+artwork.src='data:image/png;base64,@png@';
+</script></html>
