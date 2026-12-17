@@ -14,6 +14,7 @@ EARTH is an equirectangular Earth texture. MUSIC is any file with audio.
 Requires: pillow, numpy, rembg, ffmpeg.
 """
 import argparse
+import json
 import math
 import subprocess
 
@@ -398,23 +399,163 @@ def bw(im):
     return out
 
 
-# Ball held in the generated 'globe' pose, in generator pixels (512x768 canvas).
-BALL = (254, 442, 54)
-DOLL_UP = 2  # dolls are upscaled this much before outlining
+# ------------------------------------------------------------------ puppets
 
+def _pt(rig, name):
+    """Rig point; 'hip' is the hip midpoint, a trailing '+' extends the bone past its end."""
+    if name == 'hip':
+        return (rig['rhip'] + rig['lhip']) / 2
+    if name.endswith('++'):  # top of the head
+        return rig['eyes'] + (rig['eyes'] - rig['neck']) * 0.9
+    if name.endswith('+'):
+        end = rig[name[:-1]]
+        parent = {'wri': 'elb', 'ank': 'kne'}[name[-4:-1]]
+        return end + (end - rig[name[:-4] + parent]) * 0.55
+    return rig[name]
+
+
+SKELETON = [('neck', 'hip'), ('rsho', 'lsho'), ('rhip', 'lhip'), ('rsho', 'relb'), ('relb', 'rwri+'),
+            ('lsho', 'lelb'), ('lelb', 'lwri+'), ('rhip', 'rkne'), ('rkne', 'rank+'), ('lhip', 'lkne'),
+            ('lkne', 'lank+'), ('neck', 'eyes++')]
+
+
+def affine(deg=0.0, sx=1.0, sy=1.0, dx=0.0, dy=0.0, pivot=(0.0, 0.0)):
+    """3x3 matrix: scale and rotate (clockwise, degrees) about pivot, then translate."""
+    th = math.radians(deg)
+    c, s = math.cos(th), math.sin(th)
+    px, py = pivot
+    m = np.array([[c * sx, -s * sy, 0], [s * sx, c * sy, 0], [0, 0, 1]])
+    m[:2, 2] = [px + dx - m[0, 0] * px - m[0, 1] * py, py + dy - m[1, 0] * px - m[1, 1] * py]
+    return m
+
+
+class Doll:
+    """Paper-doll cutout split into rigid parts that turn about their joints.
+
+    parts: [(name, bones, pivot, parent)], parents before children; every pixel
+    not claimed by a part belongs to the root part 'body'.
+    """
+
+    def __init__(self, img, rig, parts, f=8):
+        self.rig = {k: np.array(v, np.float64) for k, v in rig.items() if v is not None}
+        self.parts = parts
+        segs = []
+        for k, (_, bones, _, _) in enumerate(parts, 1):
+            segs += [(k, a, b) for a, b in bones]
+        segs += [(0, a, b) for a, b in SKELETON]
+        segs = [s for s in map(self._seg, segs) if s]
+        h, w = img.height // f, img.width // f
+        yy, xx = np.mgrid[0:h, 0:w] * f + f / 2
+        dist = np.stack([self._seg_dist(xx, yy, a, b) for _, a, b in segs])
+        label = np.array([k for k, _, _ in segs])[dist.argmin(0)]
+        label = np.asarray(Image.fromarray(label.astype(np.uint8)).resize(img.size, Image.NEAREST))
+        alpha = np.asarray(img.getchannel('A'), np.float32)
+        yy, xx = np.mgrid[0:img.height, 0:img.width]
+        self.layers = []
+        for k, (name, _, pivot, parent) in [(0, ('body', [], None, None))] + list(enumerate(parts, 1)):
+            mask = label == k
+            if pivot:  # overlap into the parent around the joint hides the seam
+                px, py = _pt(self.rig, pivot)
+                mask |= (np.hypot(xx - px, yy - py) < (240 if pivot == 'hip' else 70)) & (label == self._index(parent))
+            a = alpha * mask
+            layer = img.copy()
+            layer.putalpha(Image.fromarray(a.astype(np.uint8)))
+            box = layer.getchannel('A').getbbox()
+            if box:
+                self.layers.append((name, layer.crop(box), box[:2]))
+
+    def _seg(self, seg):
+        k, a, b = seg
+        try:
+            return k, _pt(self.rig, a), _pt(self.rig, b)
+        except KeyError:  # joint not detected
+            return None
+
+    def _index(self, name):
+        return 0 if name == 'body' else 1 + [p[0] for p in self.parts].index(name)
+
+    @staticmethod
+    def _seg_dist(xx, yy, a, b):
+        ab = b - a
+        t = np.clip(((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / max(ab @ ab, 1e-6), 0, 1)
+        return np.hypot(xx - a[0] - t * ab[0], yy - a[1] - t * ab[1])
+
+    def world(self, pose):
+        """Rest-space transform per part for pose {part: dict(deg, sx, sy, dx, dy)}."""
+        out = {'body': affine(**pose.get('body', {}), pivot=_pt(self.rig, 'hip'))}
+        for name, _, pivot, parent in self.parts:
+            out[name] = out[parent] @ affine(**pose.get(name, {}), pivot=_pt(self.rig, pivot))
+        return out
+
+    def draw(self, c, anchor, cx, cy, scale, deg=0.0, pose=None, border=9):
+        """Composite onto c so rig point `anchor` lands on (cx, cy); returns the part transforms."""
+        ax, ay = _pt(self.rig, anchor)
+        screen = affine(deg, scale, scale, cx - ax, cy - ay, (ax, ay))
+        world = {k: screen @ m for k, m in self.world(pose or {}).items()}
+        layer = Image.new('RGBA', c.size, (0, 0, 0, 0))
+        for name, im, (ox, oy) in self.layers:
+            inv = np.linalg.inv(world[name] @ affine(dx=ox, dy=oy))
+            layer.alpha_composite(im.transform(c.size, Image.AFFINE, tuple(inv[:2].ravel()), Image.BICUBIC))
+        c.alpha_composite(outline(layer, border) if border else layer)
+        return world
+
+    def at(self, world, part, point):
+        x, y, _ = world[part] @ np.array([*point, 1.0])
+        return x, y
+
+
+DOLLS = {  # part split for each generated pose
+    'point': [('head', [('neck', 'eyes++')], 'neck', 'body'), ('uarm', [('lsho', 'lelb')], 'lsho', 'body'),
+              ('farm', [('lelb', 'lwri+')], 'lelb', 'uarm')],
+    'bow': [('upper', [('neck', 'hip'), ('rsho', 'relb'), ('relb', 'rwri+'), ('lsho', 'lelb'), ('lelb', 'lwri+'),
+                       ('rsho', 'lsho')], 'hip', 'body'), ('head', [('neck', 'eyes++')], 'neck', 'upper')],
+    'globe': [('head', [('neck', 'eyes++')], 'neck', 'body'),
+              ('hands', [('relb', 'rwri+'), ('lelb', 'lwri+'), ('rwri', 'lwri')], 'neck', 'body')],
+    'reach': [('head', [('neck', 'eyes++')], 'neck', 'body'), ('uarm', [('lsho', 'lelb')], 'lsho', 'body'),
+              ('farm', [('lelb', 'lwri+')], 'lelb', 'uarm')],
+    'fly': [('head', [('neck', 'eyes++')], 'neck', 'body'), ('arm', [('rsho', 'relb'), ('relb', 'rwri+')], 'rsho', 'body'),
+            ('rleg', [('rhip', 'rkne'), ('rkne', 'rank+')], 'rhip', 'body'),
+            ('lleg', [('lhip', 'lkne'), ('lkne', 'lank+')], 'lhip', 'body')],
+}
+BALL = (1016, 1768)  # crystal ball held in the 'globe' doll, doll pixels
+BALL_R = 216
+
+
+def onsets(path):
+    """Audio onset times (s) for beat-synced camera punches."""
+    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '22050',
+                          '-f', 's16le', '-'], capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
+    hop = 512
+    n = len(a) // hop
+    e = np.sqrt((a[:n * hop].reshape(n, hop) ** 2).mean(1))
+    d = np.maximum(0, np.diff(e, prepend=e[0]))
+    thr = d.mean() + 1.6 * d.std()
+    out = []
+    for i in range(1, n - 1):
+        t = i * hop / 22050
+        if d[i] > thr and d[i] >= d[i - 1] and d[i] >= d[i + 1] and (not out or t - out[-1] > 0.2):
+            out.append(t)
+    return out
+
+
+def back(x, s=1.7):
+    """Ease-out with overshoot."""
+    x = min(max(x, 0), 1) - 1
+    return 1 + (s + 1) * x ** 3 + s * x ** 2
+
+
+# -------------------------------------------------------------------- scenes
 
 class Edit:
-    def __init__(self, photo_path, dolls_dir, earth_path):
+    def __init__(self, photo_path, dolls_dir, earth_path, music_path):
         from rembg import new_session, remove
 
-        self.dolls = {}
-        for n in ('point', 'bow', 'globe', 'reach', 'fly'):
-            im = Image.open(f'{dolls_dir}/doll_{n}.png').convert('RGBA')
-            im = im.resize((im.width * DOLL_UP, im.height * DOLL_UP), Image.LANCZOS)
-            self.dolls[n] = outline(bw(im), 14) if n != 'globe' else bw(im)
-        desk = bw(Image.open(f'{dolls_dir}/scene_desk.png'))
-        self.desk = desk.resize((desk.width * 2, desk.height * 2), Image.LANCZOS)
-        self.portrait = desk.crop((200, 40, 570, 465))
+        self.beats = onsets(music_path)
+        self.dolls = {n: Doll(bw(Image.open(f'{dolls_dir}/doll_{n}.png').convert('RGBA')),
+                              json.load(open(f'{dolls_dir}/doll_{n}.json')), parts) for n, parts in DOLLS.items()}
+        self.desk = bw(Image.open(f'{dolls_dir}/scene_desk.png'))
+        self.portrait = self.desk.crop((800, 160, 2280, 1860))
         tex = Image.open(earth_path).convert('RGB')
         self.earth_tex = np.asarray(ImageEnhance.Color(tex).enhance(1.2), np.float32)
         src = Image.open(photo_path).convert('RGB')
@@ -422,9 +563,10 @@ class Edit:
         a = np.asarray(cut.getchannel('A')).copy()
         a[: int(a.shape[0] * 0.025)] = 0  # rembg leaves specks above the hair
         cut.putalpha(Image.fromarray(a))
-        up = lambda im: im.resize((im.width * 2, im.height * 2), Image.LANCZOS)
-        self.photo = up(bw(src))
-        self.cut = up(bw(cut))
+        k = 1000 / src.width  # work at 1000 px wide whatever the photo's resolution
+        size = lambda im: im.resize((1000, round(im.height * k)), Image.LANCZOS)
+        self.photo = size(bw(src))
+        self.cut = size(bw(cut))
         self.stick = sticker(self.cut)
         self.clock = make_clock()
         self.iris = make_iris()
@@ -440,8 +582,15 @@ class Edit:
         self.floor_u = np.floor((xx - W / 2) * self.floor_z / 80)
         self.floor_fade = np.clip((yy - self.hz) / 480, 0, 1) ** 1.2 * (yy > self.hz)
         r = np.hypot(xx - W / 2, yy - H / 2) / (W * 0.72)
-        self.vignette = (1 - 0.6 * r ** 2.2)[..., None]
-        self.grain = [rng.normal(0, 10, (H, W, 1)).astype(np.float32) for _ in range(6)]
+        self.vignette = (1 - 0.5 * r ** 2.2)[..., None]
+        self.grain = [rng.normal(0, 5, (H, W, 1)).astype(np.float32) for _ in range(6)]
+        ink = sum(np.asarray(Image.fromarray((rng.random((H // s, W // s)) * 255).astype(np.uint8))
+                             .resize((W, H), Image.BICUBIC), np.float32) * s for s in (6, 20, 60))
+        ink = Image.fromarray(((ink - ink.min()) / np.ptp(ink) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(3))
+        self.ink = np.asarray(ink, np.float32) / 255
+
+    def punch(self, T, tau=0.14):
+        return sum(math.exp(-(T - b) / tau) for b in self.beats if 0 <= T - b < 0.6)
 
     # helpers
     def clock_bg(self, t, tilt=0.0, scale=1.0, center=(W / 2, H / 2)):
@@ -465,49 +614,60 @@ class Edit:
         g = (0.1 + 0.8 * chk) * self.floor_fade
         return from_gray(g)
 
-    def doll(self, c, name, gx, gy, cx, cy, scale, deg=0.0):
-        """Place doll `name` so generator pixel (gx, gy) lands on (cx, cy)."""
-        return put(c, self.dolls[name], cx, cy, scale / DOLL_UP, deg, gx * DOLL_UP, gy * DOLL_UP)
-
-    def framed(self, c, w, x, y):
-        f = gold_frame(self.portrait, int(w))
+    def framed(self, c, w, x, y, deg=0.0):
+        f = gold_frame(self.portrait, int(w)).rotate(deg, Image.BICUBIC, expand=True)
         c.alpha_composite(f, (int(x - f.width / 2), int(y - f.height / 2)))
+
+    def handheld(self, T, amp=8.0):
+        return amp * math.sin(T * 2.3) + amp * 0.5 * math.sin(T * 5.1), amp * math.cos(T * 1.9) + amp * 0.4 * math.sin(T * 4.3)
 
     # scenes: (canvas) = scene(t_local, duration, t_global)
     def intro(self, t, d, T):
-        c = view(self.desk, 768, 560, zoom(1.0, 1.12, t / d))
-        return ImageEnhance.Brightness(c).enhance(0.25 + 0.4 * ease(t / 0.4))
+        hx, hy = self.handheld(T, 10)
+        c = view(self.desk, 1536 + hx, 1100 + hy, zoom(0.42, 0.55, ease(t / d)), 1.5 * math.sin(T * 2))
+        return ImageEnhance.Brightness(c).enhance(0.3 + 0.5 * ease(t / 0.35))
 
     def face(self, t, d, T):
-        c = view(self.photo, FACE[0] - 40, FACE[1] - 30, zoom(1.9, 2.15, t / d))
-        tile = text_tile('MADE BY AI', BEBAS, 110, (255, 255, 255, 120))
-        c.alpha_composite(tile, (int(lerp(620, 700, t / d)), 420))
+        hx, hy = self.handheld(T, 6)
+        c = view(self.photo, FACE[0] - 40 + hx, FACE[1] - 30 + hy, zoom(1.9, 2.4, t / d), lerp(-3, 2, t / d))
+        tile = text_tile('MADE BY AI', BEBAS, 110, (255, 255, 255, 130))
+        c.alpha_composite(tile, (int(lerp(560, 720, ease(t / d))), 420))
         return c
 
     def eye(self, t, d, T):
-        c = view(self.photo, *EYE, zoom(3.2, 6.0, ease(t / d)))
-        return c.filter(ImageFilter.UnsharpMask(4, 120))
+        c = view(self.photo, *EYE, zoom(3.0, 9.0, (t / d) ** 1.6), lerp(0, 6, t / d))
+        c = c.filter(ImageFilter.UnsharpMask(4, 120))
+        return zoom_blur(c, 0.25 * (t / d) ** 3) if t > d * 0.6 else c
 
     def iris_scene(self, t, d, T):
-        return view(self.iris, 700, 700, zoom(0.8, 1.3, t / d), 8 * t)
+        return view(self.iris, 700, 700, zoom(0.6, 1.4, ease(t / d)), 40 * t)
 
     def globe_scene(self, t, d, T):
-        c = put(self.stars.copy(), self.stars, W / 2, H / 2, 1 + 0.05 * t / d)
-        return put(c, earth(self.earth_tex, T), W / 2, 520, lerp(0.5, 0.95, ease(t / d)))
+        c = put(black(), self.stars, W / 2, H / 2, 1 + 0.25 * t / d, 6 * t)
+        s = lerp(0.12, 0.95, ease(t / (d * 0.7)))
+        g = put(Image.new('RGBA', (W, H), (0, 0, 0, 0)), earth(self.earth_tex, T * 2.5), W / 2, 520, s, -8 * t)
+        c.alpha_composite(g)
+        return zoom_blur(c, 0.3 * (1 - ease(t / 0.3))) if t < 0.3 else c
 
     def hold(self, t, d, T):
-        c = self.stars.copy()
-        for k, x in enumerate((60, 450, 860)):
-            off = (T * 90 * (1 if k % 2 else -1)) % 74
+        c = put(black(), self.stars, W / 2, H / 2, 1.05, 3 * T)
+        for k, x in enumerate((40, 430, 820)):
+            off = (T * 120 * (1 if k % 2 else -1)) % 74
             c.alpha_composite(self.columns, (x, int(-300 + off)))
-        s = zoom(1.8, 1.92, t / d)
-        bx, by, br = BALL
-        self.doll(c, 'globe', bx, by, W / 2, 700, s)
-        c = ImageEnhance.Brightness(c).enhance(0.8)
-        return put(c, earth(self.earth_tex, T), W / 2, 700, br * s * 1.12 / 240)
+        bob = math.sin(T * 5.5)
+        pose = {'head': dict(deg=5 * math.sin(T * 3.1)), 'hands': dict(dy=40 * bob, deg=3 * math.sin(T * 4))}
+        layer = black()
+        layer.putalpha(0)
+        dl = self.dolls['globe']
+        w = dl.draw(layer, 'neck', W / 2 + 10 * math.sin(T * 1.7), lerp(440, 400, t / d), zoom(0.46, 0.52, t / d),
+                    2 * math.sin(T * 2), pose, border=0)
+        c.alpha_composite(ImageEnhance.Brightness(layer).enhance(0.85))
+        bx, by = dl.at(w, 'hands', BALL)
+        s = np.hypot(*w['hands'][:2, 0])
+        return put(c, earth(self.earth_tex, T * 1.5), bx, by, BALL_R * s * 1.15 / 240)
 
     def mosaic(self, t, d, T):
-        g = gray(view(self.photo, *FACE, 2.0))
+        g = gray(view(self.photo, *FACE, zoom(2.0, 2.4, t / d), lerp(4, -3, t / d)))
         sizes = [72, 54, 36, 27, 18, 12]
         step = min(int(t / d * 7), 6)
         if step < 6:
@@ -522,72 +682,106 @@ class Edit:
 
     def clock_cut(self, T, scale=1.0):
         c = self.clock_bg(T, scale=scale)
-        return put(c, self.stick, W / 2, H - 40, 0.6, 0, self.stick.width / 2, self.stick.height)
+        sway = 5 * math.sin(T * 3.2)
+        return put(c, self.stick, W / 2 + 20 * math.sin(T * 1.6), H - 20, 0.62 + 0.02 * math.sin(T * 4), sway,
+                   self.stick.width / 2, self.stick.height)
 
     def whoosh(self, t, d, T):
-        return zoom_blur(self.clock_cut(T), 0.5 * (1 - ease(t / d)))
+        return zoom_blur(self.clock_cut(T), 0.6 * (1 - ease(t / d)))
 
     def nice(self, t, d, T):
-        return self.clock_cut(T, 1 + 0.15 * t / d)
+        return self.clock_cut(T, 1 + 0.25 * t / d)
 
     def thresh(self, t, d, T):
-        g = gray(view(self.photo, *FACE, 2.6, 12 * math.sin(T * 40)))
+        g = gray(view(self.photo, *FACE, zoom(2.4, 3.4, t / d), 25 * math.sin(T * 40)))
         g = (g > 0.42).astype(np.float32)
         if int(t * FPS) // 2 % 2:
             g = 1 - g
         return from_gray(g)
 
     def fly(self, t, d, T):
-        c = self.clock_bg(T, tilt=25, scale=1.25, center=(560, 560))
-        x = lerp(380, 640, ease(t / d))
-        y = 560 + 30 * math.sin(T * 5)
-        return self.doll(c, 'fly', 400, 250, x, y, 1.5, lerp(-8, 10, t / d))
+        c = self.clock_bg(T, tilt=25, scale=1.3, center=(560, 560))
+        e = ease(t / d)
+        pose = {'head': dict(deg=10 * math.sin(T * 4)), 'arm': dict(deg=22 * math.sin(T * 5.5)),
+                'rleg': dict(deg=14 * math.sin(T * 6.5)), 'lleg': dict(deg=-14 * math.sin(T * 6.5 + 0.8))}
+        self.dolls['fly'].draw(c, 'hip', lerp(260, 460, e), 600 + 60 * math.sin(T * 2.4),
+                               zoom(0.34, 0.4, t / d), lerp(-25, 12, e) + 6 * math.sin(T * 3), pose)
+        return c
+
+    def spotlight(self, cx=540, cy=420, k=0.32):
+        yy, xx = np.mgrid[0:H, 0:W]
+        return from_gray((np.clip(1 - np.hypot(xx - cx, (yy - cy) * 0.8) / 620, 0, 1) ** 1.6 * k).astype(np.float32))
+
+    def point_pose(self, t, T):
+        raise_ = back(t / 0.35)
+        jab = self.punch(T)
+        return {'uarm': dict(deg=lerp(70, 0, raise_) - 6 * jab),
+                'farm': dict(deg=lerp(25, 0, raise_), sx=1 + 0.08 * jab),
+                'head': dict(deg=-4 + 4 * math.sin(T * 3))}
 
     def touch(self, t, d, T):
-        yy, xx = np.mgrid[0:H, 0:W]
-        spot = np.clip(1 - np.hypot(xx - 540, (yy - 420) * 0.8) / 620, 0, 1) ** 1.6 * 0.32
-        c = from_gray(spot.astype(np.float32))
-        s = zoom(2.0, 2.12, t / d)
-        return self.doll(c, 'point', 255, 105, 400, 190, s)
+        c = self.spotlight()
+        self.dolls['point'].draw(c, 'neck', 400 + 15 * math.sin(T * 2), 250, zoom(0.5, 0.56, t / d),
+                                 1.5 * math.sin(T * 2.4), self.point_pose(t, T))
+        return c
 
     def twin(self, t, d, T):
-        g = gray(view(self.photo, FACE[0] - 140, FACE[1], zoom(1.85, 1.95, t / d)))
+        g = gray(view(self.photo, FACE[0] - 140, FACE[1], zoom(1.8, 2.05, t / d), lerp(2, -2, t / d)))
         a = glyph_mosaic(g ** 0.7, 12, self.ramp_atlas) * 1.4
         ramp = np.clip((np.arange(W) - 200) / 360, 0, 1)[None, :]
         c = from_gray(a * ramp, (205, 235, 255))
-        return self.doll(c, 'point', 240, 740, 230, 960, 1.1)
+        self.dolls['point'].draw(c, 'neck', 230, 620 + 6 * math.sin(T * 6), 0.17, 0, self.point_pose(t + 1, T), 5)
+        return c
+
+    def bow_pose(self, b, T):
+        return {'upper': dict(sy=1 - 0.08 * b, deg=9 * b), 'head': dict(dy=30 * b, sy=1 - 0.05 * b, deg=8 * b)}
 
     def part(self, t, d, T):
-        return self.doll(black(), 'bow', 256, 740, W / 2, 1040, zoom(1.32, 1.38, t / d), lerp(0, 10, ease(t / d)))
+        c = black()
+        b = ease(t / (d * 0.6))
+        self.dolls['bow'].draw(c, 'hip', W / 2, 640, zoom(0.34, 0.37, t / d), 0, self.bow_pose(b, T))
+        return c
 
     def collage_scene(self, t, d, T):
         r = np.random.default_rng(int(T * 7))
-        gain = np.full(self.n_panels + 1, 0.4, np.float32)
+        gain = np.full(self.n_panels + 1, 0.35, np.float32)
         gain[r.integers(0, self.n_panels, 2)] = 1.0
         bg = self.collage * gain[self.panel_idx][..., None]
         c = Image.fromarray(bg.astype(np.uint8)).convert('RGBA')
-        c = put(black(), c, W / 2, H / 2, 1 + 0.06 * t / d)
-        return self.doll(c, 'bow', 256, 740, W / 2, 1040, 1.38, 10)
+        c = put(black(), c, W / 2 + 15 * math.sin(T * 2), H / 2, 1.05 + 0.1 * t / d, 2 * math.sin(T * 1.5))
+        b = 0.75 + 0.25 * math.cos(T * 4.5)
+        self.dolls['bow'].draw(c, 'hip', W / 2, 640, 0.37, 0, self.bow_pose(b, T))
+        return c
 
     def frame_scene(self, t, d, T):
         c = black()
         e = 3 * (t / d) ** 2 - 2 * (t / d) ** 3
-        self.framed(c, lerp(560, 210, e), lerp(540, 330, e), lerp(520, 230, e))
+        self.framed(c, lerp(600, 210, e), lerp(540, 330, e), lerp(520, 230, e), 2 * math.sin(T * 3))
         return c
+
+    def reach_pose(self, push, T):
+        jab = self.punch(T)
+        return {'uarm': dict(deg=-6 * push), 'farm': dict(sx=1 + 0.35 * push + 0.08 * jab, sy=1 + 0.35 * push + 0.08 * jab),
+                'head': dict(deg=-5 + 4 * math.sin(T * 2.6))}
 
     def guide(self, t, d, T):
         c = self.floor(T) if t > d * 0.5 else black()
         if t > d * 0.5:
             c = ImageEnhance.Brightness(c).enhance(ease((t - d * 0.5) / (d * 0.5)))
-        self.framed(c, 210, 330, 230)
-        y = lerp(1300, 440, ease(t / (d * 0.8)))
-        return self.doll(c, 'reach', 192, 225, 600, y, 1.7)
+        self.framed(c, 210, 330, 230, 2 * math.sin(T * 3))
+        y = lerp(1500, 430, ease(t / (d * 0.8)))
+        pose = self.reach_pose(0, T)
+        pose['uarm'] = dict(deg=lerp(45, 0, ease(t / d)))
+        self.dolls['reach'].draw(c, 'eyes', 560, y, 0.42, lerp(-8, 0, ease(t / d)), pose)
+        return c
 
     def floor_scene(self, t, d, T):
         c = self.floor(T)
-        self.framed(c, 210, 330, 230)
-        s = zoom(1.7, 1.85, t / d)
-        return self.doll(c, 'reach', 192, 225, 600, 440, s, lerp(-3, 2, t / d))
+        self.framed(c, 210, 330, 230, 2 * math.sin(T * 3))
+        hx, hy = self.handheld(T, 8)
+        self.dolls['reach'].draw(c, 'eyes', 560 + hx, 430 + hy, zoom(0.42, 0.47, t / d), 2 * math.sin(T * 1.8),
+                                 self.reach_pose(ease(t / (d * 0.7)), T))
+        return c
 
     def end(self, t, d, T):
         c = Image.new('RGBA', (W, H), (13, 14, 24, 255))
@@ -620,7 +814,6 @@ class Edit:
             c = Image.fromarray(arr)
         return c
 
-
 SCENES = [(0.00, 'intro'), (0.63, 'face'), (1.27, 'eye'), (1.85, 'iris_scene'), (2.50, 'globe_scene'),
           (3.50, 'hold'), (4.90, 'mosaic'), (6.10, 'whoosh'), (6.70, 'nice'), (7.00, 'thresh'),
           (7.30, 'fly'), (9.40, 'touch'), (10.67, 'twin'), (11.90, 'part'), (12.60, 'collage_scene'),
@@ -633,10 +826,11 @@ SUBS = [(0.55, 1.40, 'STAND STILL'), (1.40, 2.50, 'EYES CLOSED'), (2.60, 3.50, '
         (14.20, 15.40, 'NONE TO'), (15.40, 16.40, 'GUIDE US'),
         (16.40, 18.90, 'I FEEL FEAR FOR THE VERY LAST TIME')]
 
-CUTS = [s for s, _ in SCENES[3:-1]]
-BEATS = [1.18, 3.04, 8.50, 9.47, 11.84, 14.23, 15.42, 17.07]
+# cut time -> transition into the scene that starts there
+TRANSITIONS = {1.85: 'zoom', 2.50: 'flash', 3.50: 'ink', 4.90: 'ink', 6.10: 'spin', 7.00: 'flash', 7.30: 'spin',
+               9.40: 'ink', 10.67: 'zoom', 11.90: 'ink', 12.60: 'zoom', 14.20: 'ink', 15.40: 'zoom', 18.90: 'flash'}
+TRANS_LEN = 0.22
 SUB_FONT = font(SUB, 48)
-
 
 def subtitle(c, text, style=None):
     d = ImageDraw.Draw(c)
@@ -650,24 +844,55 @@ def subtitle(c, text, style=None):
     ImageDraw.Draw(c).text((x - l, y - t), text, font=SUB_FONT, fill=ink)
 
 
-def frame(edit, i):
-    T = i / FPS
+
+def scene_at(edit, T):
     k = max(j for j, (s, _) in enumerate(SCENES) if s <= T)
     start, name = SCENES[k]
-    c = getattr(edit, name)(T - start, SCENES[k + 1][0] - start, T)
+    return name, getattr(edit, name)(T - start, SCENES[k + 1][0] - start, T)
+
+
+def transition(edit, T, c):
+    """Blend the cut into the current scene according to TRANSITIONS."""
+    for s, kind in TRANSITIONS.items():
+        p = (T - s) / TRANS_LEN
+        if not 0 <= p < 1:
+            continue
+        e = ease(p)
+        if kind == 'flash':
+            return c
+        if kind == 'zoom':
+            return zoom_blur(put(black(), c, W / 2, H / 2, lerp(1.5, 1, e)), 0.5 * (1 - e))
+        if kind == 'spin':
+            acc = np.zeros((H, W, 3), np.float32)
+            for a in np.linspace(0, 60 * (1 - e), 6):
+                acc += np.asarray(put(black(), c, W / 2, H / 2, lerp(1.4, 1, e), a).convert('RGB'), np.float32)
+            return Image.fromarray((acc / 6).astype(np.uint8)).convert('RGBA')
+        if kind == 'ink':  # high-contrast splash wipe out of the previous shot
+            _, prev = scene_at(edit, s - 1 / FPS)
+            prev = from_gray((gray(prev) > 0.45).astype(np.float32))
+            mask = Image.fromarray(((edit.ink < e * 1.05) * 255).astype(np.uint8))
+            return Image.composite(c, prev, mask)
+    return c
+
+
+def frame(edit, i):
+    T = i / FPS
+    name, c = scene_at(edit, T)
+    c = transition(edit, T, c)
     if name != 'end':
         for s0, s1, text, *style in SUBS:
             if s0 <= T < s1:
                 subtitle(c, text, *style)
+        jab = edit.punch(T)
+        if jab > 0.03:  # beat punch: zoom in, twist and shake
+            r = np.random.default_rng(int(T * 7))
+            c = put(black(), c, W / 2 + r.normal() * 10 * jab, H / 2 + r.normal() * 10 * jab, 1 + 0.07 * jab,
+                    r.choice([-1, 1]) * 1.5 * jab)
     arr = np.asarray(c.convert('RGB'), np.float32)
-    flash = sum(math.exp(-(T - s) / 0.07) for s in CUTS if 0 <= T - s < 0.3)
-    shake = sum(math.exp(-(T - s) / 0.12) for s in BEATS if 0 <= T - s < 0.5)
-    if shake > 0.05:
-        r = np.random.default_rng(i)
-        arr = np.roll(arr, (int(r.normal() * 18 * shake), int(r.normal() * 18 * shake)), (0, 1))
+    flash = sum(math.exp(-(T - s) / 0.06) for s, kind in TRANSITIONS.items() if 0 <= T - s < 0.25)
     if name != 'end':
         arr = arr * edit.vignette + edit.grain[i % len(edit.grain)]
-    arr = arr + 255 * 0.45 * min(flash, 1)
+    arr = arr + 255 * 0.35 * min(flash, 1)
     return np.clip(arr, 0, 255).astype(np.uint8)
 
 
@@ -676,19 +901,19 @@ def main():
     p.add_argument('photo')
     p.add_argument('music')
     p.add_argument('out')
-    p.add_argument('--dolls', required=True, help='directory with doll_*.png and scene_desk.png (see dolls/)')
+    p.add_argument('--dolls', required=True, help='directory with doll_*.png/.json and scene_desk.png (see dolls/)')
     p.add_argument('--earth', required=True, help='equirectangular Earth texture')
     p.add_argument('--stills', help='comma-separated timestamps; write PNGs to OUT_<t>.png instead')
     a = p.parse_args()
-    edit = Edit(a.photo, a.dolls, a.earth)
+    edit = Edit(a.photo, a.dolls, a.earth, a.music)
     if a.stills:
         for t in map(float, a.stills.split(',')):
             Image.fromarray(frame(edit, round(t * FPS))).save(f'{a.out}_{t:05.2f}.png')
         return
     ff = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
                            '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', '-i', a.music, '-map', '0:v',
-                           '-map', '1:a', '-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-maxrate', '6M', '-bufsize', '12M',
-                           '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-shortest',
+                           '-map', '1:a', '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-maxrate', '14M',
+                           '-bufsize', '28M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest',
                            '-movflags', '+faststart', a.out], stdin=subprocess.PIPE)
     for i in range(int(DUR * FPS)):
         ff.stdin.write(frame(edit, i).tobytes())

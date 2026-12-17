@@ -24,10 +24,18 @@ reference poses. `dolls/` holds that pipeline:
    (point, bow, fly, desk, globe, reach).
 2. `gen.py POSE SEEDS`: Realistic Vision 5.1 with the OpenPose ControlNet
    (diffusers, bf16) on CPU, about 55 s per image.
-3. `headswap.py POSE_SEED…`: cuts out each body, erases its generated head and
+3. `upscale.py SRC DST…`: Real-ESRGAN 4× for the photo and the chosen bodies.
+4. `headswap.py POSE_SEED…`: cuts out each body, erases its generated head and
    pastes the real one, aligned on OpenPose eye keypoints. Writes
-   `doll_<pose>.png` and `scene_<pose>.png`, a full frame with the background
-   inpainted.
+   `doll_<pose>.png`, the skeleton `doll_<pose>.json`, and `scene_<pose>.png`,
+   a full frame with the background inpainted.
+
+`render.py` rigs every doll as a paper puppet (`Doll`): it splits the doll into
+parts along the skeleton (head, arm, forearm, legs, upper body) and turns them
+about their joints each frame. That drives the arm rising into the point, the
+hand pushing at the camera, the bow, legs kicking in flight, and the hands
+bobbing with the Earth. Audio onsets drive zoom punches, and cuts use ink-splash,
+whip-spin, zoom and flash transitions.
 
 Everything else is drawn in code with Pillow and numpy. The Earth texture is
 NASA's public-domain Blue Marble.
@@ -37,8 +45,8 @@ NASA's public-domain Blue Marble.
 ```sh
 pip install pillow numpy "rembg[cpu]"   # dolls/ also needs torch diffusers controlnet_aux opencv-python-headless scikit-image
 sudo apt-get install ffmpeg fonts-tomsontalks fonts-bebas-neue fonts-league-mono fonts-dejavu
-python render.py photo.jpg music.mp4 out.mp4 --dolls gen --earth earth.jpg
-python render.py photo.jpg music.mp4 still --dolls gen --earth earth.jpg --stills 2.2,8.3
+python render.py photo_x4.png music.mp4 out.mp4 --dolls gen --earth earth.jpg
+python render.py photo_x4.png music.mp4 still --dolls gen --earth earth.jpg --stills 2.2,8.3
 ```
 
 `photo.jpg` should be a head-and-shoulders portrait. The renderer cuts it out
