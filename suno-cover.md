@@ -1,47 +1,23 @@
-# Кавер в Suno: как сохранить рисунок баса и мелодию
+# Тревожный кавер в Suno без бита
 
-Начни с варианта A. В этом фрагменте важна не только мелодия, но и пауза в басовой партии. Если саб играет непрерывно, даже близкий по тембру кавер потеряет контраст.
+Выбери **Cover** для исходного WAV, а не для неудачного кавера. Включи **Instrumental**. Полностью замени старый текст в **Styles**. Темп отдельно не задавай: ритм пусть задаёт сама мелодия.
 
-## Что слышно по структуре записи
-
-Исходник — стерео WAV, 48 кГц, 16 бит, 16,63 с. После 14,25 с — цифровая тишина. Сетка атак повторяется примерно через 343 и 686 мс: это 175 BPM или 87,5 BPM при счёте вдвое медленнее. Для первого дубля попробуй 4/4.
-
-| Время | Что сохранить |
-| --- | --- |
-| 0–1,4 с | Вход сразу с низкой ноты ми (около 41 Гц), без нового вступления. |
-| 1,4–5,5 с | Протяжённый саб почти исчезает. Оставь верхний мотив и ритм, включая короткий удар около 4,1 с. |
-| 5,5–10,3 с | Бас возвращается: до → си → соль → ми (примерно 65 → 62 → 49 → 41 Гц), с разрывами между фразами. |
-| 11–14,25 с | Короткие низкие удары учащаются, затем остаётся затухающий звук. |
-
-Ми минор — рабочая гипотеза, не точная расшифровка аккордов. В первом дубле оставь высоту за референсом. Жанры и инструменты ниже — способы воссоздать звук, а не идентификация исходных дорожек.
-
-## Вариант A — тяжёлый полутемп
-
-Для материала, который можно использовать, загрузи WAV и выбери **Cover**. Если доступна **v6.1**, начни с неё. Вставь в **Styles**:
+## Styles
 
 ```text
-Dark electronic trap, 175 BPM with a heavy half-time groove. Start immediately on the original hook. Keep the lead melody, register, rests and phrasing. Use a deep centered 808 with light saturation and short pitch slides, a tight kick, a dry snare and fine ticking hats. Pull the sub out for three bars after the opening bar. Bring it back on C–B–G–E, leaving gaps between bass phrases. Keep the upper hook exposed. Finish with quick low hits and a short fading tail.
+Instrumental psychological horror score, eerie and intimate. Play the uploaded melody immediately on a thin, slightly detuned glassy synth. Keep its exact rhythm, notes and silences. Let each phrase echo down an empty concrete hallway. After the opening, leave the melody alone in the dark. Around 5.5 seconds, bring back a deep, slowly swelling synth tone underneath it. Let a faint reversed echo creep in just before each repeat. Drumless, sparse, unresolved ending.
 ```
 
-**Exclude:** `long intro, continuous bass drone, four-on-the-floor kick, orchestral swells, extended outro`
-
-Если нужна версия без слов, включи Instrumental. Для вокального кавера оставь исходные слова с теми же паузами. Не вставляй описание инструментов в поле текста песни.
-
-## Вариант B — быстрый брейкбит
-
-Если первый дубль звучит слишком медленно, замени только первые два предложения промпта. Остальные настройки сохрани для сравнения.
+## Advanced Options → Exclude
 
 ```text
-Dark minimal drum and bass, 175 BPM, fast syncopated two-step breakbeat with crisp ghost notes. Start on the hook with the original melody moving at its original speed.
+rock, metal, electric guitar, phonk, cowbell, rap, hip hop, trap, 808 drums, hi-hats, drum kit, EDM drops, vocals
 ```
 
 ## Как выбрать дубль
 
-Если доступны ползунки, стартовая проба: **Audio Influence 85%, Style Influence 50%, Weirdness 15%**. Это рекомендация для сравнения, не официальный пресет и не результат генерации.
+Если ползунки доступны, попробуй **Audio Influence 65%, Style Influence 80%, Weirdness 20%**. Это отправная точка, не проверенный в Suno пресет.
 
-1. Сравни вход мелодии, паузу в низах и возвращение баса около 5,5 с. Слушай при одинаковой громкости.
-2. Если поменялись ноты или паузы, попробуй Audio Influence 95%, не меняя остального.
-3. Если мелодия на месте, но хочется сильнее изменить инструменты, попробуй Style Influence 65% вместо 50%.
-4. Если нужно лишь выровнять микс, сравни с Remaster. Для кавера всей композиции лучше загрузить полную запись: по фрагменту нельзя восстановить отсутствующие части.
-
-Справка Suno: [Cover и Remaster](https://help.suno.com/en/articles/8105281) · [Ползунки](https://help.suno.com/en/articles/6141377) · [v6.1 и Wild](https://help.suno.com/en/articles/15140993).
+- С 1,4 до 5,5 с оставь верхнюю мелодию почти без баса. Около 5,5 с низ должен вернуться плавно, без удара бочки.
+- Если снова появился бит, снизь только Audio Influence до 45%. Если вместо этого теряется мелодия, подними его до 80%.
+- Если слишком спокойно, добавь в Styles: `A second, almost identical synth drifts slightly out of tune beneath the held notes, creating a quiet, uneasy tremble.`
