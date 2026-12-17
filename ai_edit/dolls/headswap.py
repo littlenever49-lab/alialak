@@ -1,7 +1,7 @@
 # Run from a work dir with assets/altman_x4.png and gen/up/ (see upscale.py): writes gen/doll_<pose>.{png,json}, gen/scene_<pose>.png.
 """Cut out generated bodies and replace their heads with the real one from the photo."""
 import json, sys, math, cv2, numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw
 from controlnet_aux import OpenposeDetector
 from rembg import remove, new_session
 from skimage.measure import label
