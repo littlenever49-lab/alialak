@@ -1,0 +1,5 @@
+assets/
+node_modules/
+build/
+*.mp4
+__pycache__/
