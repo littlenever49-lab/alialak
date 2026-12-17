@@ -5,10 +5,12 @@ The edit mirrors the cut list of a TikTok chess edit (eye zoom, globe, glyph
 mosaic, spinning clocks, sticker cutouts, collage, gold frame, checker floor,
 glitch end card), re-themed around artificial intelligence.
 
-    python render.py PHOTO MUSIC OUT.mp4            # full render
-    python render.py PHOTO MUSIC OUT --stills 2,7.5  # PNG frames for review
+    python render.py PHOTO MUSIC OUT.mp4 --dolls DIR --earth EARTH            # full render
+    python render.py PHOTO MUSIC OUT --dolls DIR --earth EARTH --stills 2,7.5  # PNG frames
 
-PHOTO is cut out with rembg; MUSIC is any media file with an audio stream.
+PHOTO is the portrait used for close-ups (cut out with rembg). DIR holds the
+full-body "dolls" made by dolls/ (generated bodies wearing the photo's head).
+EARTH is an equirectangular Earth texture. MUSIC is any file with audio.
 Requires: pillow, numpy, rembg, ffmpeg.
 """
 import argparse
@@ -120,30 +122,31 @@ def zoom_blur(img, amount, n=8):
 
 # ------------------------------------------------------------------- assets
 
-def sticker(cut, border=16, fade=False):
-    """White-outlined paper-cutout of an RGBA image; flat (un-outlined) bottom edge."""
-    pad = border * 2
-    im = ImageOps.expand(cut, pad, fill=(0, 0, 0, 0))
+def outline(im, border):
+    """White paper-cutout halo around an RGBA image (same size; needs a transparent margin)."""
     a = im.getchannel('A').point(lambda v: 255 if v > 128 else 0)
     halo = a.filter(ImageFilter.GaussianBlur(border / 2)).point(lambda v: 255 if v > 12 else 0)
     out = Image.new('RGBA', im.size, (255, 255, 255, 0))
     out.putalpha(halo)
     out.alpha_composite(im)
-    out = out.crop((0, 0, out.width, out.height - pad))
-    if fade:
-        ramp = np.clip((out.height - np.arange(out.height)) / (out.height * 0.35), 0, 1)
-        alpha = np.asarray(out.getchannel('A'), np.float32) * ramp[:, None]
-        out.putalpha(Image.fromarray(alpha.astype(np.uint8)))
     return out
+
+
+def sticker(cut, border=16):
+    """Outlined cutout of the photo; flat (un-outlined) bottom edge."""
+    pad = border * 2
+    out = outline(ImageOps.expand(cut, pad, fill=(0, 0, 0, 0)), border)
+    return out.crop((0, 0, out.width, out.height - pad))
 
 
 def make_clock(R=800):
     S = 2 * R
     im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
+    ink = (22, 22, 22, 255)
     ring = lambda r, w, fill=None: d.ellipse([R - r * R, R - r * R, R + r * R, R + r * R],
-                                            outline=(230, 230, 230, 255), width=w, fill=fill)
-    ring(0.995, 16, (16, 16, 16, 255))
+                                            outline=ink, width=w, fill=fill)
+    ring(0.995, 40, (236, 236, 236, 255))
     for r, w in [(0.97, 3), (0.69, 6), (0.57, 3), (0.19, 5)]:
         ring(r, w)
     for i in range(60):
@@ -151,10 +154,10 @@ def make_clock(R=800):
         r0 = 0.88 if i % 5 == 0 else 0.92
         d.line([(R + r0 * R * math.sin(a), R - r0 * R * math.cos(a)),
                 (R + 0.97 * R * math.sin(a), R - 0.97 * R * math.cos(a))],
-               fill=(230, 230, 230, 255), width=8 if i % 5 == 0 else 3)
+               fill=ink, width=8 if i % 5 == 0 else 3)
     for i, n in enumerate(ROMAN):
         a = i * 30
-        tile = text_tile(n, SERIF, 120, (235, 235, 235, 255)).rotate(-a, Image.BICUBIC, expand=True)
+        tile = text_tile(n, SERIF, 120, ink).rotate(-a, Image.BICUBIC, expand=True)
         x, y = R + 0.785 * R * math.sin(math.radians(a)), R - 0.785 * R * math.cos(math.radians(a))
         im.alpha_composite(tile, (int(x - tile.width / 2), int(y - tile.height / 2)))
     # model-name ring
@@ -169,7 +172,7 @@ def make_clock(R=800):
         acc += w
         if c == ' ':
             continue
-        tile = text_tile(c, SANS, 52, (200, 200, 200, 255)).rotate(-a, Image.BICUBIC, expand=True)
+        tile = text_tile(c, SANS, 52, (70, 70, 70, 255)).rotate(-a, Image.BICUBIC, expand=True)
         x, y = R + 0.63 * R * math.sin(math.radians(a)), R - 0.63 * R * math.cos(math.radians(a))
         im.alpha_composite(tile, (int(x - tile.width / 2), int(y - tile.height / 2)))
     # circuit traces
@@ -182,14 +185,14 @@ def make_clock(R=800):
                (R + r1 * math.sin(a + da), R - r1 * math.cos(a + da))]
         d.line(pts, fill=(150, 150, 150, 255), width=4, joint='curve')
         x, y = pts[-1]
-        d.ellipse([x - 9, y - 9, x + 9, y + 9], outline=(200, 200, 200, 255), width=4)
+        d.ellipse([x - 9, y - 9, x + 9, y + 9], outline=(110, 110, 110, 255), width=4)
     s = 0.13 * R
-    d.rectangle([R - s, R - s, R + s, R + s], fill=(30, 30, 30, 255), outline=(230, 230, 230, 255), width=6)
+    d.rectangle([R - s, R - s, R + s, R + s], fill=ink, outline=(120, 120, 120, 255), width=6)
     for k in range(-3, 4):
         o = k * s / 3.5
         for p in [((R - s - 22, R + o), (R - s, R + o)), ((R + s, R + o), (R + s + 22, R + o)),
                   ((R + o, R - s - 22), (R + o, R - s)), ((R + o, R + s), (R + o, R + s + 22))]:
-            d.line(p, fill=(200, 200, 200, 255), width=5)
+            d.line(p, fill=ink, width=5)
     chip = text_tile('AI', BEBAS, int(s * 1.3))
     im.alpha_composite(chip, (int(R - chip.width / 2), int(R - chip.height / 2)))
     return im
@@ -245,8 +248,35 @@ EDGES = [(i, j) for i in range(len(NODES)) for j in range(i + 1, len(NODES))
          if NODES[i] @ NODES[j] > math.cos(0.29)]
 
 
-def globe(t, R):
-    """Rotating neural-network sphere, the AI stand-in for the Earth."""
+def earth(tex, t, R=240):
+    """Orthographic, lit Earth wrapped in a neural-network shell; RGBA of size 2.8R."""
+    S = int(R * 2.8)
+    c = S / 2
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    x, y = (xx - c) / R, (yy - c) / R
+    r2 = x * x + y * y
+    z = np.sqrt(np.clip(1 - r2, 0, 1))
+    tl = 0.35
+    y2, z2 = y * math.cos(tl) - z * math.sin(tl), y * math.sin(tl) + z * math.cos(tl)
+    lat, lon = np.arcsin(np.clip(-y2, -1, 1)), np.arctan2(x, z2) + t * 0.6
+    th, tw = tex.shape[:2]
+    u = (((lon / (2 * math.pi)) + 0.5) % 1 * tw).astype(int) % tw
+    v = np.clip(((0.5 - lat / math.pi) * th).astype(int), 0, th - 1)
+    shade = np.clip(0.2 + 0.95 * (-0.45 * x - 0.45 * y + 0.75 * z), 0.12, 1.15)
+    rgb = tex[v, u] * shade[..., None]
+    alpha = np.clip((1 - np.sqrt(r2)) * R, 0, 1) * 255
+    ball = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha]).astype(np.uint8), 'RGBA')
+    halo = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(halo).ellipse([c - R * 1.04, c - R * 1.04, c + R * 1.04, c + R * 1.04], fill=(90, 160, 255, 200))
+    out = halo.filter(ImageFilter.GaussianBlur(R * 0.07))
+    out.alpha_composite(ball)
+    net = globe(t * 0.8, R * 1.03, shell=True)
+    out.alpha_composite(net, (int(c - net.width / 2), int(c - net.height / 2)))
+    return out
+
+
+def globe(t, R, shell=False):
+    """Rotating neural-network sphere; with shell=True only the glowing front wires."""
     ry, rx = t * 0.9, 0.4
     m = np.array([[math.cos(ry), 0, math.sin(ry)], [0, 1, 0], [-math.sin(ry), 0, math.cos(ry)]])
     m = np.array([[1, 0, 0], [0, math.cos(rx), -math.sin(rx)], [0, math.sin(rx), math.cos(rx)]]) @ m
@@ -255,15 +285,20 @@ def globe(t, R):
     c = S / 2
     im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    for k in range(12, 0, -1):
-        r = R * k / 12
-        d.ellipse([c - r, c - r, c + r, c + r], fill=(10, 30 + 4 * (12 - k), 70 + 8 * (12 - k), 255))
+    if not shell:
+        for k in range(12, 0, -1):
+            r = R * k / 12
+            d.ellipse([c - r, c - r, c + r, c + r], fill=(10, 30 + 4 * (12 - k), 70 + 8 * (12 - k), 255))
     xy = np.stack([c + p[:, 0] * R, c + p[:, 1] * R], 1)
     for i, j in sorted(EDGES, key=lambda e: p[e[0], 2] + p[e[1], 2]):
         z = (p[i, 2] + p[j, 2]) / 4 + 0.5
-        d.line([tuple(xy[i]), tuple(xy[j])], fill=(70, 160, 255, int(60 + 195 * z)), width=2)
+        if shell and z < 0.5:
+            continue
+        d.line([tuple(xy[i]), tuple(xy[j])], fill=(120, 200, 255, int((60 + 195 * z) * (0.55 if shell else 1))), width=2)
     for k in np.argsort(p[:, 2]):
         z = p[k, 2] / 2 + 0.5
+        if shell and z < 0.5:
+            continue
         s = 1.5 + 3.5 * z
         v = int(120 + 135 * z)
         d.ellipse([xy[k, 0] - s, xy[k, 1] - s, xy[k, 0] + s, xy[k, 1] + s], fill=(v, min(255, v + 40), 255, 255))
@@ -341,10 +376,9 @@ def make_collage(photo):
     return np.asarray(bg.convert('RGB'), np.float32), idx, len(panels)
 
 
-def gold_frame(photo, w):
+def gold_frame(portrait, w):
     h = int(w * 1.15)
-    inner = view(photo, 470, 470, 1.5).crop((540 - 360, 540 - 414, 540 + 360, 540 + 414))
-    inner = ImageEnhance.Brightness(inner).enhance(0.85).resize((w, h), Image.LANCZOS)
+    inner = ImageEnhance.Brightness(portrait).enhance(0.85).resize((w, h), Image.LANCZOS)
     pad = max(6, w // 18)
     out = Image.new('RGBA', (w + 2 * pad, h + 2 * pad), (0, 0, 0, 255))
     out.paste(inner, (pad, pad))
@@ -355,23 +389,43 @@ def gold_frame(photo, w):
 
 # -------------------------------------------------------------------- scenes
 
+def bw(im):
+    """High-contrast grayscale copy, alpha preserved."""
+    g = ImageEnhance.Contrast(ImageOps.autocontrast(ImageOps.grayscale(im.convert('RGB')), cutoff=1)).enhance(1.25)
+    out = g.convert('RGBA')
+    if im.mode == 'RGBA':
+        out.putalpha(im.getchannel('A'))
+    return out
+
+
+# Ball held in the generated 'globe' pose, in generator pixels (512x768 canvas).
+BALL = (254, 442, 54)
+DOLL_UP = 2  # dolls are upscaled this much before outlining
+
+
 class Edit:
-    def __init__(self, photo_path):
+    def __init__(self, photo_path, dolls_dir, earth_path):
         from rembg import new_session, remove
 
+        self.dolls = {}
+        for n in ('point', 'bow', 'globe', 'reach', 'fly'):
+            im = Image.open(f'{dolls_dir}/doll_{n}.png').convert('RGBA')
+            im = im.resize((im.width * DOLL_UP, im.height * DOLL_UP), Image.LANCZOS)
+            self.dolls[n] = outline(bw(im), 14) if n != 'globe' else bw(im)
+        desk = bw(Image.open(f'{dolls_dir}/scene_desk.png'))
+        self.desk = desk.resize((desk.width * 2, desk.height * 2), Image.LANCZOS)
+        self.portrait = desk.crop((200, 40, 570, 465))
+        tex = Image.open(earth_path).convert('RGB')
+        self.earth_tex = np.asarray(ImageEnhance.Color(tex).enhance(1.2), np.float32)
         src = Image.open(photo_path).convert('RGB')
         cut = remove(src, session=new_session('isnet-general-use'))
         a = np.asarray(cut.getchannel('A')).copy()
         a[: int(a.shape[0] * 0.025)] = 0  # rembg leaves specks above the hair
         cut.putalpha(Image.fromarray(a))
         up = lambda im: im.resize((im.width * 2, im.height * 2), Image.LANCZOS)
-        bw = ImageEnhance.Contrast(ImageOps.autocontrast(ImageOps.grayscale(src), cutoff=1)).enhance(1.25)
-        self.photo = up(bw.convert('RGBA'))
-        cut_bw = bw.convert('RGBA')
-        cut_bw.putalpha(cut.getchannel('A'))
-        self.cut = up(cut_bw)
+        self.photo = up(bw(src))
+        self.cut = up(bw(cut))
         self.stick = sticker(self.cut)
-        self.stick_fade = sticker(self.cut, fade=True)
         self.clock = make_clock()
         self.iris = make_iris()
         self.stars = make_stars()
@@ -392,28 +446,36 @@ class Edit:
     # helpers
     def clock_bg(self, t, tilt=0.0, scale=1.0, center=(W / 2, H / 2)):
         c = black()
-        for sc, spin in [(1.0, 14), (0.5, -30), (0.24, 55)]:
-            put(c, self.clock, center[0], center[1], 0.8 * scale * sc, tilt + spin * t)
+        for k in range(6):  # droste-style tunnel: each clock nested in the previous one
+            sc = 0.62 ** k
+            off = 90 * scale * (1 - sc)
+            a = tilt + (14 if k % 2 == 0 else -22) * t * (1 + k * 0.4) + k * 23
+            put(c, self.clock, center[0] + off * math.cos(t * 1.3 + k), center[1] + off * math.sin(t * 1.3 + k),
+                0.82 * scale * sc, a)
         d = ImageDraw.Draw(c)
         for length, speed, width in [(0.5, 160, 14), (0.7, 900, 8)]:
             a = math.radians(tilt + speed * t)
-            r = 640 * scale * length
+            r = 660 * scale * length
             d.line([center, (center[0] + r * math.sin(a), center[1] - r * math.cos(a))],
-                   fill=(240, 240, 240, 255), width=width)
-        return ImageEnhance.Brightness(c).enhance(0.8)
+                   fill=(20, 20, 20, 255), width=width)
+        return c
 
     def floor(self, t):
         chk = (self.floor_u + np.floor(self.floor_z * 3 + t * 0.8)) % 2
         g = (0.1 + 0.8 * chk) * self.floor_fade
         return from_gray(g)
 
+    def doll(self, c, name, gx, gy, cx, cy, scale, deg=0.0):
+        """Place doll `name` so generator pixel (gx, gy) lands on (cx, cy)."""
+        return put(c, self.dolls[name], cx, cy, scale / DOLL_UP, deg, gx * DOLL_UP, gy * DOLL_UP)
+
     def framed(self, c, w, x, y):
-        f = gold_frame(self.photo, int(w))
+        f = gold_frame(self.portrait, int(w))
         c.alpha_composite(f, (int(x - f.width / 2), int(y - f.height / 2)))
 
     # scenes: (canvas) = scene(t_local, duration, t_global)
     def intro(self, t, d, T):
-        c = view(self.photo, 500, 600, zoom(1.12, 1.25, t / d))
+        c = view(self.desk, 768, 560, zoom(1.0, 1.12, t / d))
         return ImageEnhance.Brightness(c).enhance(0.25 + 0.4 * ease(t / 0.4))
 
     def face(self, t, d, T):
@@ -431,17 +493,18 @@ class Edit:
 
     def globe_scene(self, t, d, T):
         c = put(self.stars.copy(), self.stars, W / 2, H / 2, 1 + 0.05 * t / d)
-        g = globe(T, 220)
-        return put(c, g, W / 2, 520, lerp(0.55, 1.0, ease(t / d)))
+        return put(c, earth(self.earth_tex, T), W / 2, 520, lerp(0.5, 0.95, ease(t / d)))
 
     def hold(self, t, d, T):
         c = self.stars.copy()
         for k, x in enumerate((60, 450, 860)):
             off = (T * 90 * (1 if k % 2 else -1)) % 74
             c.alpha_composite(self.columns, (x, int(-300 + off)))
-        put(c, self.cut, W / 2, 470, zoom(1.0, 1.08, t / d), 0, 500, 560)
-        c = ImageEnhance.Brightness(c).enhance(0.75)
-        return put(c, globe(T, 210), W / 2, 790, 1.0)
+        s = zoom(1.8, 1.92, t / d)
+        bx, by, br = BALL
+        self.doll(c, 'globe', bx, by, W / 2, 700, s)
+        c = ImageEnhance.Brightness(c).enhance(0.8)
+        return put(c, earth(self.earth_tex, T), W / 2, 700, br * s * 1.12 / 240)
 
     def mosaic(self, t, d, T):
         g = gray(view(self.photo, *FACE, 2.0))
@@ -476,27 +539,26 @@ class Edit:
 
     def fly(self, t, d, T):
         c = self.clock_bg(T, tilt=25, scale=1.25, center=(560, 560))
-        x = lerp(300, 820, ease(t / d))
-        y = 540 + 30 * math.sin(T * 5)
-        return put(c, self.stick_fade, x, y, 0.62, lerp(-70, -35, t / d))
+        x = lerp(380, 640, ease(t / d))
+        y = 560 + 30 * math.sin(T * 5)
+        return self.doll(c, 'fly', 400, 250, x, y, 1.5, lerp(-8, 10, t / d))
 
     def touch(self, t, d, T):
         yy, xx = np.mgrid[0:H, 0:W]
         spot = np.clip(1 - np.hypot(xx - 540, (yy - 420) * 0.8) / 620, 0, 1) ** 1.6 * 0.32
         c = from_gray(spot.astype(np.float32))
-        s = zoom(0.66, 0.74, t / d)
-        return put(c, self.stick, W / 2, H, s, 0, self.stick.width / 2, self.stick.height)
+        s = zoom(2.0, 2.12, t / d)
+        return self.doll(c, 'point', 255, 105, 400, 190, s)
 
     def twin(self, t, d, T):
         g = gray(view(self.photo, FACE[0] - 140, FACE[1], zoom(1.85, 1.95, t / d)))
         a = glyph_mosaic(g ** 0.7, 12, self.ramp_atlas) * 1.4
         ramp = np.clip((np.arange(W) - 200) / 360, 0, 1)[None, :]
         c = from_gray(a * ramp, (205, 235, 255))
-        return put(c, self.stick, 210, 960, 0.36, 0, self.stick.width / 2, self.stick.height)
+        return self.doll(c, 'point', 240, 740, 230, 960, 1.1)
 
     def part(self, t, d, T):
-        return put(black(), self.stick, W / 2, H - 30, 0.64, lerp(0, 9, ease(t / d)),
-                   self.stick.width / 2, self.stick.height)
+        return self.doll(black(), 'bow', 256, 740, W / 2, 1040, zoom(1.32, 1.38, t / d), lerp(0, 10, ease(t / d)))
 
     def collage_scene(self, t, d, T):
         r = np.random.default_rng(int(T * 7))
@@ -505,27 +567,27 @@ class Edit:
         bg = self.collage * gain[self.panel_idx][..., None]
         c = Image.fromarray(bg.astype(np.uint8)).convert('RGBA')
         c = put(black(), c, W / 2, H / 2, 1 + 0.06 * t / d)
-        return put(c, self.stick, W / 2, H - 30, 0.64, 9, self.stick.width / 2, self.stick.height)
+        return self.doll(c, 'bow', 256, 740, W / 2, 1040, 1.38, 10)
 
     def frame_scene(self, t, d, T):
         c = black()
         e = 3 * (t / d) ** 2 - 2 * (t / d) ** 3
-        self.framed(c, lerp(560, 230, e), lerp(540, 290, e), lerp(520, 250, e))
+        self.framed(c, lerp(560, 210, e), lerp(540, 330, e), lerp(520, 230, e))
         return c
 
     def guide(self, t, d, T):
         c = self.floor(T) if t > d * 0.5 else black()
         if t > d * 0.5:
             c = ImageEnhance.Brightness(c).enhance(ease((t - d * 0.5) / (d * 0.5)))
-        self.framed(c, 230, 290, 250)
-        y = lerp(H + 700, H + 40, ease(t / (d * 0.8)))
-        return put(c, self.cut, 760, y, 0.82, -6, 500, self.cut.height)
+        self.framed(c, 210, 330, 230)
+        y = lerp(1300, 440, ease(t / (d * 0.8)))
+        return self.doll(c, 'reach', 192, 225, 600, y, 1.7)
 
     def floor_scene(self, t, d, T):
         c = self.floor(T)
-        self.framed(c, 230, 290, 250)
-        s = zoom(0.82, 0.92, t / d)
-        return put(c, self.cut, 760, H + 40, s, lerp(-6, -2, t / d), 500, self.cut.height)
+        self.framed(c, 210, 330, 230)
+        s = zoom(1.7, 1.85, t / d)
+        return self.doll(c, 'reach', 192, 225, 600, 440, s, lerp(-3, 2, t / d))
 
     def end(self, t, d, T):
         c = Image.new('RGBA', (W, H), (13, 14, 24, 255))
@@ -614,9 +676,11 @@ def main():
     p.add_argument('photo')
     p.add_argument('music')
     p.add_argument('out')
+    p.add_argument('--dolls', required=True, help='directory with doll_*.png and scene_desk.png (see dolls/)')
+    p.add_argument('--earth', required=True, help='equirectangular Earth texture')
     p.add_argument('--stills', help='comma-separated timestamps; write PNGs to OUT_<t>.png instead')
     a = p.parse_args()
-    edit = Edit(a.photo)
+    edit = Edit(a.photo, a.dolls, a.earth)
     if a.stills:
         for t in map(float, a.stills.split(',')):
             Image.fromarray(frame(edit, round(t * FPS))).save(f'{a.out}_{t:05.2f}.png')
