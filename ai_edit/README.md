@@ -6,9 +6,9 @@ and gives each shot an AI theme:
 
 | Time | Original | AI version |
 |---|---|---|
-| 0–1.3 s | face, "MADE BY ICON" | face, "MADE BY AI" |
-| 1.3–2.5 s | eye zoom, `!!` in the pupil | eye zoom, `AI` in the pupil |
 | 0–0.6 s | man at a desk | doll at a desk with a laptop |
+| 0.6–1.3 s | face, "MADE BY ICON" | face, "MADE BY AI" |
+| 1.3–2.5 s | eye zoom, `!!` in the pupil | eye zoom, `AI` in the pupil |
 | 2.5–4.9 s | Earth held in hands, "CHECKMATE" columns | Earth in a neural-net shell held by the doll, "CHATGPT" columns |
 | 4.9–6.1 s | photomosaic glitch | 0/1 glyph mosaic with slice glitch |
 | 6.1–9.4 s | zoom blur, spiral clock tunnel, threshold strobe, figure falling | same; clocks carry a GPT-1…AGI ring and a circuit core, flying doll |
