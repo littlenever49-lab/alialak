@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#042c45">
+<meta name="description" content="Лагуна — интерактивный 3D-аквариум. Наблюдайте за стаей, меняйте её поведение и кормите рыб.">
+<link rel="icon" href="data:,">
+<title>Лагуна · 3D-аквариум</title>
+<style>
+  :root { color-scheme:dark; --aqua:#70f1dc; --edge:clamp(18px,2.6vw,44px); --line:#b0eeff2e; }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; color:#f1fcff; background:linear-gradient(#168cac,#021c34); height:100dvh; overflow:hidden; user-select:none }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:crosshair }
+  canvas:active { cursor:grabbing }
+  svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none }
+  [hidden],body .guide[hidden] { display:none }
+  button { font:inherit; color:inherit; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px; background:transparent; border:0; padding:0; border-radius:12px; min-height:42px; transition:background .18s,color .18s }
+  button:hover { background:#cefbff1a }
+  :focus-visible { outline:2px solid var(--aqua); outline-offset:4px }
+  header,aside,footer,#toggle { position:fixed; z-index:2 }
+  header { pointer-events:none; display:flex; align-items:center; top:var(--edge); left:var(--edge); gap:12px; text-shadow:0 2px 12px #06324a83 }
+  header svg { width:47px; height:46px; stroke-width:2.4; filter:drop-shadow(0 2px 6px #09304d66) }
+  h1,h2 { margin:0; font-weight:600; letter-spacing:-.035em }
+  h1 { font-size:28px; line-height:1.1 }
+  header small { font-size:10px; font-weight:600; letter-spacing:.19em; text-transform:uppercase; color:#cdf8ff }
+  .glass { border:1px solid var(--line); background:linear-gradient(145deg,#072c41cb,#031c32ce); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); box-shadow:0 12px 42px #00162333,inset 0 1px 0 #b2e6ff0b }
+  aside,#toggle { top:var(--edge); right:var(--edge) }
+  aside { width:298px; padding:18px 22px 22px; border-radius:22px; max-height:calc(100dvh - var(--edge)*2 - 64px); overflow:auto }
+  h2,.row,.tools,.guide,.modes { display:flex; align-items:center }
+  h2 { font-size:18px; gap:10px; height:37px; margin-bottom:22px }
+  h2 svg { color:var(--aqua) }
+  .icon { width:44px; height:44px }
+  #toggle { border-radius:15px }
+  #fold { margin-left:auto; margin-right:-10px; color:#d8edf3 }
+  #fold svg { color:inherit }
+  .row { justify-content:space-between; font-weight:500; font-size:14px }
+  output { color:var(--aqua); font-variant-numeric:tabular-nums; font-weight:600 }
+  input { width:100%; margin:4px 0 15px; height:26px; cursor:pointer; appearance:none; background:transparent; display:block; accent-color:var(--aqua) }
+  input::-webkit-slider-runnable-track { height:4px; background:linear-gradient(to right,var(--aqua) var(--fill),#c0efff30 var(--fill)); border-radius:6px }
+  input::-moz-range-track { height:4px; background:linear-gradient(to right,var(--aqua) var(--fill),#c0efff30 var(--fill)); border-radius:6px }
+  input::-webkit-slider-thumb { appearance:none; width:15px; height:15px; margin-top:-5.5px; background:#dcfff9; border-radius:50%; box-shadow:0 0 0 4px #4ce3dc27,0 1px 6px #031c32aa }
+  input::-moz-range-thumb { width:15px; height:15px; background:#dcfff9; border:none; border-radius:50% }
+  .modes { padding:4px; margin-top:10px; background:#00142377; border:1px solid #afeaff16; border-radius:14px; gap:4px }
+  .modes button { flex:1; font-size:14px; border-radius:10px; font-weight:550 }
+  .modes button[aria-pressed=true] { background:var(--aqua); color:#002e37 }
+  .modes svg { width:18px }
+  footer { left:var(--edge); right:var(--edge); bottom:max(var(--edge),env(safe-area-inset-bottom)); display:flex; justify-content:space-between; align-items:center; gap:10px; pointer-events:none }
+  .tools { pointer-events:auto; border-radius:17px; padding:4px; gap:2px }
+  .guide { gap:18px; text-shadow:0 1px 5px #001622; font-size:13px; font-weight:500; padding:12px 17px; border-radius:16px }
+  .guide span { display:flex; align-items:center; gap:7px }
+  .guide svg { width:18px; color:var(--aqua) }
+  .touch { display:none }
+  #message { position:fixed; inset:50% auto auto 50%; transform:translate(-50%,-50%); text-align:center; padding:16px 22px; max-width:92vw; border-radius:18px; z-index:3 }
+  #ripple { position:fixed; width:52px; height:52px; border:2px solid var(--aqua); border-radius:50%; pointer-events:none; opacity:0 }
+  @media(max-width:780px),(pointer:coarse) { .guide { display:none } .touch { display:flex } }
+  @media(max-width:640px),(max-height:530px) {
+    h1 { font-size:23px } header svg { width:37px; height:38px } header small { font-size:9px } header { gap:9px }
+    aside { width:min(300px,100vw - 2*var(--edge)); padding:16px 20px 20px; background:#041f32ea }
+    .guide { display:none } .touch { display:flex; font-size:12px; line-height:1.3; padding:10px 13px; border-radius:14px }
+    .icon { width:42px; height:42px } .tools { gap:0; margin-left:auto }
+    body:has(aside:not([hidden])) header { visibility:hidden }
+  }
+  @media(max-width:350px),(max-height:530px) { .touch { display:none } aside { max-height:calc(100dvh - 2*var(--edge) - 58px) } }
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h12m4 0h2M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+  <symbol id="focus" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v4m12-6h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m6 0h4a2 2 0 0 0 2-2v-4"/><circle cx="12" cy="12" r="4"/></symbol>
+  <symbol id="food" viewBox="0 0 24 24"><path d="M2 16q2.5-3 5 0t5 0 5 0 5 0M3 20q2-2 4 0t5 0 5 0 4 0"/><circle cx="8" cy="8" r="2"/><circle cx="15" cy="4" r="1.4"/><circle cx="16" cy="11" r="1.4"/></symbol>
+  <symbol id="scare" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-8Z"/></symbol>
+</svg>
+<canvas aria-label="Аквариум с косяком рыб" id="sea"></canvas>
+<div id="ripple"></div>
+<header>
+  <svg viewBox="0 0 48 44"><path d="M4 14c9-11 24-11 34 0l7-6v15l-7-6C26 28 12 25 4 14Z"/><circle cx="13" cy="13" r="1"/><path stroke="#87ffe4" d="M40 32c-6-7-17-7-25 0l-6-5v11l6-4c8 7 18 5 25-2Z"/></svg>
+  <div><h1>Лагуна</h1><small>Подводный мир</small></div>
+</header>
+<button id="toggle" class="icon glass" aria-controls="panel" aria-expanded="false" aria-label="Открыть настройки" hidden><svg><use href="#sliders"/></svg></button>
+<aside id="panel" class="glass" aria-label="Настройки аквариума">
+  <h2><svg><use href="#sliders"/></svg>Настройки<button id="fold" class="icon" aria-label="Свернуть настройки" title="Свернуть"><svg viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg></button></h2>
+  <label class="row" for="count">Количество рыб<output for="count"></output></label>
+  <input id="count" type="range" min="20" max="200" step="1" value="180">
+  <label class="row" for="speed">Скорость плавания<output for="speed"></output></label>
+  <input id="speed" type="range" min="0.2" max="2.5" step="0.1" value="1">
+  <label class="row" for="cohesion">Сплочённость<output for="cohesion"></output></label>
+  <input id="cohesion" type="range" min="0" max="100" step="1" value="60">
+  <div class="row" id="modeLabel">Действие при нажатии</div>
+  <div class="modes" role="group" aria-labelledby="modeLabel">
+    <button id="feed" aria-pressed="true"><svg><use href="#food"/></svg>Корм</button>
+    <button id="flee" aria-pressed="false"><svg><use href="#scare"/></svg>Пугать</button>
+  </div>
+</aside>
+<footer>
+  <div class="guide glass">
+    <span><svg viewBox="0 0 24 24"><path d="M5 3v17l5-5 4 7 3-2-4-7 7-1Z"/></svg><span class="action">Нажмите, чтобы покормить</span></span>
+    <span><svg viewBox="0 0 24 24"><path d="M5 8a7 7 0 0 1 14 0v8a7 7 0 0 1-14 0ZM12 2v8M5 10h14"/></svg>Перетащите для обзора</span>
+    <span><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>Колесо — зум</span>
+  </div>
+  <div class="guide glass touch"><span class="action">Коснитесь воды, чтобы покормить</span></div>
+  <div class="tools glass">
+    <button id="run" class="icon" aria-label="Пауза" title="Пауза"><svg><use href="#pause"/></svg></button>
+    <button id="home" class="icon" aria-label="Вернуть камеру" title="Вернуть камеру"><svg><use href="#focus"/></svg></button>
+    <button id="full" class="icon" aria-label="Полный экран" title="Полный экран"><svg viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+  </div>
+</footer>
+<div id="message" class="glass" role="status">Погружение…</div>
+<script type="module">
+const byId = id => document.getElementById(id);
+const message = byId('message');
+const canvas = byId('sea');
+const panel = byId('panel');
+const button = byId('toggle');
+const narrow = matchMedia('(max-width: 640px), (max-height: 530px)');
+function showPanel(show) {
+  panel.hidden = !show;
+  button.hidden = show;
+  button.setAttribute('aria-expanded', String(show));
+}
+showPanel(!narrow.matches);
+narrow.onchange = () => showPanel(!narrow.matches);
+button.onclick = () => { showPanel(true); byId('fold').focus(); };
+byId('fold').onclick = () => { showPanel(false); button.focus(); };
+addEventListener('keydown', event => { if (event.key === 'Escape') showPanel(false); });
+const config = {feed:true, paused:false};
+for (const key of ['count','speed','cohesion']) {
+  const range = byId(key);
+  range.oninput = () => {
+    const value = range.valueAsNumber;
+    config[key] = value;
+    const formatted = key === 'speed' ? value.toFixed(1).replace('.', ',')+'×' : value+(key === 'cohesion' ? '%' : '');
+    document.querySelector(`output[for="${key}"]`).value = formatted;
+    range.setAttribute('aria-valuetext', formatted);
+    range.style.setProperty('--fill', (value-range.min)/(range.max-range.min)*100+'%');
+  };
+  range.oninput();
+}
+function setMode(feed) {
+  config.feed = feed;
+  byId('feed').setAttribute('aria-pressed', String(feed));
+  byId('flee').setAttribute('aria-pressed', String(!feed));
+  document.querySelectorAll('.action').forEach((text,index) => {
+    text.textContent = (index ? 'Коснитесь воды' : 'Нажмите') + (feed ? ', чтобы покормить' : ', чтобы отпугнуть');
+  });
+}
+byId('feed').onclick = () => setMode(true);
+byId('flee').onclick = () => setMode(false);
+function label(control, text) {
+  control.title = text;
+  control.setAttribute('aria-label', text);
+}
+byId('run').onclick = () => {
+  config.paused = !config.paused;
+  label(byId('run'), config.paused ? 'Продолжить' : 'Пауза');
+  byId('run').querySelector('use').setAttribute('href', config.paused ? '#play' : '#pause');
+};
+const full = byId('full');
+full.hidden = !document.fullscreenEnabled;
+full.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch { full.hidden = true; }
+};
+document.onfullscreenchange = () => label(full, document.fullscreenElement ? 'Выйти из полноэкранного режима' : 'Полный экран');
+
+try {
+  const [THREE, {OrbitControls}] = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]);
+  const context = canvas.getContext('webgl2', {antialias:true, alpha:false, powerPreference:'high-performance'});
+  if (!context) throw new Error('WebGL2');
+  aquarium(THREE, OrbitControls, context);
+} catch (error) {
+  message.textContent = error.message === 'WebGL2' ? 'Включите WebGL 2 и аппаратное ускорение в браузере.' : 'Не удалось запустить аквариум. Проверьте подключение к интернету и обновите страницу.';
+}
+
+function aquarium(THREE, OrbitControls, context) {
+  const renderer = new THREE.WebGLRenderer({canvas,context,antialias:true});
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x086489, .044);
+  const camera = new THREE.PerspectiveCamera(51,1,.08,160);
+  const controls = new OrbitControls(camera, canvas);
+  Object.assign(controls, {enablePan:false, enableDamping:true, dampingFactor:.075, minDistance:4.2, maxDistance:30, maxPolarAngle:Math.PI*.531, minPolarAngle:Math.PI*.21, rotateSpeed:.55,zoomSpeed:.91});
+  const vector = (across=0,height=0,depth=0) => new THREE.Vector3(across,height,depth);
+  const tau = 2*Math.PI;
+  const clamp = THREE.MathUtils.clamp;
+  const random = (low,high) => THREE.MathUtils.lerp(low,high,Math.random());
+  const worldTime = {value:0};
+  const viewportHeight = {value:1};
+  const common = {clock:worldTime, pixelHeight:viewportHeight, fogColor:{value:scene.fog.color}, density:{value:scene.fog.density}};
+  let dirty=true;
+  controls.addEventListener('change',()=>{dirty=true;});
+  function resetCamera() {
+    controls.enableDamping=false;
+    controls.update();
+    controls.enableDamping=true;
+    camera.position.set(0,1.35,camera.aspect<.8 ? 20 : 16);
+    controls.target.set(0,-.42,0);
+    controls.update();
+  }
+  function resize() {
+    camera.aspect = innerWidth/innerHeight;
+    camera.fov = camera.aspect<.8 ? 56 : 51;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.65,Math.sqrt(2600000/(innerWidth*innerHeight))));
+    renderer.setSize(innerWidth,innerHeight,false);
+    viewportHeight.value = canvas.height;
+    dirty=true;
+  }
+  resize(); resetCamera();
+  byId('home').onclick = resetCamera;
+  addEventListener('resize', resize);
+  const fogCode = `
+    uniform vec3 fogColor;
+    uniform float density;
+    vec3 submerged(vec3 color, float dist) {
+      float cover = 1.0-exp(-pow(max(0.0,dist-5.0)*density,2.0));
+      return mix(color,fogColor,cover);
+    }`;
+  const output = '\n#include <colorspace_fragment>\n';
+  function material(vertexShader,fragmentShader,options={}) {
+    return new THREE.ShaderMaterial({uniforms:common, vertexShader, fragmentShader, ...options});
+  }
+  function mesh(geometry, surface) {
+    const object = new THREE.Mesh(geometry,surface);
+    scene.add(object);
+    return object;
+  }
+  const noiseCode = `
+    float hash(vec2 coord){
+      vec3 seed=fract(coord.xyx*vec3(.1031,.1030,.0973));
+      seed+=dot(seed,seed.yzx+33.33);
+      return fract((seed.x+seed.y)*seed.z);
+    }
+    float noise(vec2 coord){
+      vec2 cell=floor(coord), local=fract(coord);
+      local=local*local*(3.-2.*local);
+      return mix(mix(hash(cell),hash(cell+vec2(1,0)),local.x),mix(hash(cell+vec2(0,1)),hash(cell+1.),local.x),local.y);
+    }`;
+  const sky = mesh(new THREE.SphereGeometry(105,40,22), material(`
+    varying vec3 direction;
+    void main(){
+      direction=position;
+      gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+    }`, `
+    uniform float clock;
+    uniform vec3 fogColor;
+    varying vec3 direction;
+    ${noiseCode}
+    void main(){
+      vec3 ray=normalize(direction);
+      float altitude=smoothstep(-.28,.51,ray.y);
+      vec3 water=mix(vec3(.001,.028,.092),vec3(.005,.48,.60),altitude*altitude);
+      float beams=(ray.x-.46*ray.y)/(.82+ray.y*.55)+ray.z*.42;
+      float rays=noise(vec2(beams*13.,clock*.07))*.66+noise(vec2(beams*57.,clock*.09))*.34;
+      water+=vec3(.023,.31,.33)*pow(rays,3.)*altitude;
+      float sun=pow(max(dot(ray,normalize(vec3(-.42,.45,-1))),0.),20.);
+      water+=vec3(.10,.44,.39)*sun*altitude;
+      vec2 surface=ray.xz/max(.05,ray.y)*4.;
+      surface.y+=.32*sin(surface.x+clock*.55);
+      float ripples=noise(surface*vec2(1.35,3.)+clock*.34)+.48*noise(surface*vec2(2.,7.)-clock*.32);
+      water+=smoothstep(.22,.48,ray.y)*vec3(.34,.65,.67)*pow(smoothstep(.25,1.48,ripples),2.);
+      water=mix(fogColor,water,smoothstep(-.085,.16,ray.y));
+      gl_FragColor=vec4(water,1.);${output}
+    }`,{side:THREE.BackSide,depthWrite:false}));
+  sky.frustumCulled=false;
+  sky.renderOrder=-10;
+
+  const floorAt = (across,depth) => -5.8 + .32*Math.sin(across*.46+depth*.29) + .21*Math.sin(depth*.99-across*.23) + .055*Math.cos(depth*4.5+Math.sin(across));
+  const sand = new THREE.PlaneGeometry(140,140,196,196).rotateX(-Math.PI/2);
+  const ground = sand.attributes.position;
+  const concentrate = value => value*(.4+.6*(value/70)**2);
+  for (let index=0; index<ground.count; index++) {
+    const across=concentrate(ground.getX(index)),depth=concentrate(ground.getZ(index));
+    ground.setXYZ(index,across,floorAt(across,depth),depth);
+  }
+  sand.computeVertexNormals();
+  const resolution=512;
+  const shade=new Uint8Array(resolution*resolution);
+  function shadeFloor(across,depth,radius) {
+    const centerX=(across+24)*resolution/48,centerZ=(depth+24)*resolution/48;
+    const spread=radius*resolution/48;
+    for(let row=Math.max(0,Math.floor(centerZ-spread));row<=Math.min(resolution-1,centerZ+spread);row++) {
+      for(let col=Math.max(0,Math.floor(centerX-spread));col<=Math.min(resolution-1,centerX+spread);col++) {
+        const falloff=Math.max(0,1-((col-centerX)**2+(row-centerZ)**2)/(spread*spread));
+        const offset=row*resolution+col;
+        shade[offset]=Math.max(shade[offset],255*falloff*falloff);
+      }
+    }
+  }
+  const shadowMap=new THREE.DataTexture(shade,resolution,resolution,THREE.RedFormat);
+  shadowMap.magFilter=shadowMap.minFilter=THREE.LinearFilter;
+  common.bedShadow={value:shadowMap};
+  const caustics = `
+    float sunLace(vec2 point,float time){
+      vec3 cell=vec3(point*.72,time*.22);
+      mat3 transform=mat3(-2.,-1.,2., 3.,-2.,1., 1.,2.,2.);
+      vec3 wave=cell*transform;
+      vec3 swell=wave*transform*.49;
+      vec3 detail=swell*transform*.413;
+      float dist=min(length(fract(wave)-.5),min(length(fract(swell)-.5),length(fract(detail)-.5)));
+      return pow(dist,5.)*8.;
+    }`;
+  mesh(sand,material(`
+    varying vec3 world, slope;
+    void main(){
+      world=position; slope=normal;
+      gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+    }`, `
+    uniform float clock;
+    uniform sampler2D bedShadow;
+    varying vec3 world,slope;
+    ${fogCode}${noiseCode}${caustics}
+    void main(){
+      vec2 point=world.xz;
+      float ripples=sin(12.*point.y+3.*noise(point*.47)+sin(point.x*1.62));
+      float grain=hash(floor(point*129.));
+      float light=sunLace(point+.12*sin(point.yx+clock*.54),clock);
+      vec3 sand=vec3(.47,.575,.418)*(.48+.27*noise(point*.44)+.071*ripples+.079*grain+.23*slope.z);
+      sand+=vec3(.51,.86,.78)*light;
+      sand*=.68+.32*noise(point*.22+clock*.068);
+      sand*=1.-.86*texture2D(bedShadow,.5+point/48.).r;
+      sand*=1.-.71*smoothstep(4.,14.,length(point));
+      float distanceToEye=length(cameraPosition-world);
+      gl_FragColor=vec4(submerged(sand,distanceToEye),1.);${output}
+    }`));
+
+  const stamp = new THREE.Object3D();
+  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,1),material(`
+    varying vec3 world, slope;
+    void main(){
+      world=(instanceMatrix*vec4(position,1.)).xyz;
+      slope=normalize(mat3(instanceMatrix)*normal);
+      gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+    }`, `
+    uniform float clock;
+    varying vec3 world,slope;
+    ${noiseCode}${fogCode}${caustics}
+    void main(){
+      float grain=noise(world.xz*7.+world.y*4.);
+      float light=max(0.,dot(slope,normalize(vec3(-.6,1.,.3))));
+      vec3 color=mix(vec3(.009,.029,.048),vec3(.112,.223,.17),light*(grain+.35));
+      color+=light*vec3(.25,.54,.39)*sunLace(world.xz+world.y*.5,clock);
+      gl_FragColor=vec4(submerged(color,length(world-cameraPosition)),1.);${output}
+    }`),280);
+  scene.add(stones);
+  const beds=[];
+  for (let index=0;index<48;index++) {
+    const angle=index*tau/48;
+    beds.push([Math.cos(angle)*random(10,20), Math.sin(angle)*random(9,17)]);
+  }
+  beds.push([-7,4],[7.6,4.5],[-4,7],[5.5,7],[-8,-1],[7,-3],[-5,-5],[3,-8]);
+  for (let index=0;index<stones.count;index++) {
+    const [across,depth]=beds[index%beds.length];
+    const radius=random(.16,1.25)*(index<48?1.84:.84);
+    const lateral=across+random(-1.9,1.9), away=depth+random(-1.6,1.6);
+    shadeFloor(lateral+radius*.21,away,radius*2.22);
+    stamp.position.set(lateral,floorAt(lateral,away)-radius*.13,away);
+    stamp.rotation.set(random(-.44,.44),random(0,tau),random(-.35,.35));
+    stamp.scale.set(radius, radius*random(.46,1.19),radius*.92);
+    stamp.updateMatrix(); stones.setMatrixAt(index,stamp.matrix);
+  }
+  const kelp = new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1,2,12),material(`
+    uniform float clock;
+    varying vec2 leaf;
+    varying vec3 world;
+    varying float hue;
+    void main(){
+      leaf=uv;
+      vec3 root=instanceMatrix[3].xyz;
+      hue=fract(root.z*.43+root.x*.7);
+      float height=uv.y;
+      float angle=clock*1.24+root.x*.61+root.z+height*4.;
+      vec3 ribbon=vec3(position.x*(.10+sin(pow(height,.79)*3.14)),height,.05*sin(height*9.));
+      world=(instanceMatrix*vec4(ribbon,1.)).xyz;
+      world.xz+=height*height*vec2(.41*sin(angle)+.57,.29*cos(angle*.83));
+      gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+    }`, `
+    varying vec2 leaf;
+    varying vec3 world;
+    varying float hue;
+    ${fogCode}
+    void main(){
+      vec3 blade=mix(vec3(.005,.24,.181),vec3(.25,.61,.084),hue*hue);
+      float vein=1.-smoothstep(.0,.054,abs(leaf.x-.5));
+      float edge=pow(abs(leaf.x*2.-1.),7.);
+      vec3 color=blade*(.09+.9*leaf.y)*(.62+.27*sin(leaf.x*4.)+.29*vein+.63*edge);
+      gl_FragColor=vec4(submerged(color,length(world-cameraPosition)),1.);${output}
+    }`,{side:THREE.DoubleSide}),1240);
+  for(let index=0; index<kelp.count; index++) {
+    const [across,depth]=beds[index%beds.length];
+    const lateral=across+random(-1.6,1.6),away=depth+random(-1.37,1.37);
+    shadeFloor(lateral,away,.73);
+    stamp.position.set(lateral,floorAt(lateral,away)-.14,away);
+    stamp.scale.set(random(.09,.34),random(.65,3.62),1);
+    stamp.rotation.set(random(-.32,.32),random(-Math.PI,Math.PI),random(-.48,.48));
+    stamp.updateMatrix(); kelp.setMatrixAt(index,stamp.matrix);
+  }
+  scene.add(kelp);
+  shadowMap.needsUpdate=true;
+  const rayMaterial=material(`
+    varying vec2 coords;
+    void main(){
+      coords=uv;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`, `
+    uniform float clock;
+    varying vec2 coords;
+    void main(){
+      float crossBeam=sin(coords.x*3.14159);
+      float bands=.68+.24*sin(coords.x*28.+clock*.52)+.08*cos(coords.x*77.-clock*.43);
+      gl_FragColor=vec4(.32,.94,1.,.146*pow(max(crossBeam,0.),2.)*coords.y*bands);
+    }`,{transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide});
+  const rayShape=new THREE.PlaneGeometry(1,1);
+  for(let index=0;index<4;index++) {
+    const height=rayShape.attributes.uv.getY(index);
+    rayShape.attributes.position.setX(index,rayShape.attributes.position.getX(index)*(1.8-height)+.98-2*height);
+  }
+  for (let index=0;index<14;index++) {
+    const shaft=mesh(rayShape,rayMaterial);
+    shaft.position.set(random(-16,14),3,random(-12,4));
+    shaft.rotation.y=random(-.72,.72);
+    shaft.scale.set(random(1.4,4.3),17,1);
+  }
+  const bubbles = new THREE.BufferGeometry();
+  const cloud=[];
+  for(let index=0;index<900;index++) {
+    const [across,depth]=beds[(index%7)+47];
+    if(index<250) cloud.push(across+random(-.5,.5),random(0,15),depth+random(-1,1));
+    else cloud.push(random(-18,18),random(0,15),random(-18,13));
+  }
+  bubbles.setAttribute('position',new THREE.Float32BufferAttribute(cloud,3));
+  const particles=new THREE.Points(bubbles,material(`
+    uniform float clock,pixelHeight;
+    varying float bubble,fade;
+    void main(){
+      bubble=float(gl_VertexID<250);
+      float seed=fract(position.x*17.27+position.y);
+      vec3 point=position;
+      point.y=mod(point.y+clock*(.11+bubble*(.74+seed)),15.)-5.7;
+      point.x+=.26*sin(clock*1.47+point.y*1.68+position.z);
+      vec4 view=modelViewMatrix*vec4(point,1.);
+      fade=smoothstep(0.,3.,-view.z)*(1.-smoothstep(9.,33.,-view.z));
+      gl_PointSize=clamp(pixelHeight*(.019+seed*(.026+bubble*.138))/max(1.,-view.z),1.,58.);
+      gl_Position=projectionMatrix*view;
+    }`, `
+    varying float bubble,fade;
+    void main(){
+      vec2 delta=gl_PointCoord-.5;
+      float radius=length(delta)*2.;
+      float rim=smoothstep(.49,.85,radius)*(1.-smoothstep(.85,1.,radius));
+      float glint=1.-smoothstep(.02,.16,length(delta+vec2(.142,.235)));
+      float brightness=mix((1.-smoothstep(.08,.99,radius))*.53,.54*rim+glint,bubble);
+      gl_FragColor=vec4(.68,.98,1.,brightness*fade);
+    }`,{transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));
+  particles.frustumCulled=false;
+  scene.add(particles);
+
+  const capacity=200;
+  function fishGeometry() {
+    const positions=[], parts=[], triangles=[];
+    function vertex(across,height,depth,part) {
+      positions.push(across,height,depth);
+      parts.push(part);
+      return parts.length-1;
+    }
+    const rings=24, sides=16;
+    for(let ring=0;ring<=rings;ring++) {
+      const phase=ring/rings;
+      const width=Math.pow(Math.sin(Math.PI*phase),.72)*(.46+.98*phase)+.17*(1-phase);
+      for(let side=0;side<sides;side++) {
+        const angle=tau*side/sides;
+        const index=vertex(phase*1.1-.54,Math.cos(angle)*.214*width,Math.sin(angle)*.117*width,0);
+        if(ring===0) continue;
+        const next=index-side+(side+1)%sides;
+        triangles.push(index-sides,next-sides,index, index,next-sides,next);
+      }
+    }
+    function fin(points) {
+      const start=parts.length;
+      for(const point of points) vertex(...point,1);
+      for(let offset=2;offset<points.length;offset++) triangles.push(start,start+offset-1,start+offset);
+    }
+    for(const sign of [-1,1]) {
+      fin([[-.45,0,0],[-.56,.066*sign,0],[-.855,.248*sign,0],[-.784,.092*sign,0],[-.696,0,0]]);
+      fin([[.185,-.045,sign*.079],[-.024,-.034,sign*.142],[-.213,-.133,sign*.259],[-.087,-.122,sign*.223]]);
+    }
+    fin([[.18,.186,0],[.012,.324,0],[-.165,.364,0],[-.113,.26,0],[-.352,.105,0]]);
+    fin([[-.021,-.178,0],[-.257,-.268,0],[-.373,-.093,0]]);
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('fin',new THREE.Float32BufferAttribute(parts,1));
+    geometry.setIndex(triangles);
+    geometry.computeVertexNormals();
+    const motion=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3);
+    geometry.setAttribute('motion',motion.setUsage(THREE.DynamicDrawUsage));
+    return geometry;
+  }
+  const fishSurface=material(`
+    attribute float fin;
+    attribute vec3 motion;
+    varying vec3 body, world, direction;
+    varying float species, membrane;
+    void main(){
+      body=position;
+      membrane=fin;
+      species=motion.z;
+      vec3 point=position;
+      float flex=max(.0,.47-point.x);
+      float phase=motion.x+point.x*4.55;
+      float amplitude=.048+.064*motion.y;
+      point.z+=sin(phase)*flex*flex*amplitude;
+      if(fin>.5) point.y+=sin(motion.x*1.43)*abs(position.z)*.26;
+      vec3 slope=normal;
+      slope.x-=normal.z*amplitude*flex*(4.55*flex*cos(phase)-2.*sin(phase));
+      direction=normalize(mat3(instanceMatrix)*slope);
+      world=(instanceMatrix*vec4(point,1.)).xyz;
+      gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+    }`, `
+    varying vec3 body,world,direction;
+    varying float species,membrane;
+    ${fogCode}
+    void main(){
+      vec3 view=normalize(cameraPosition-world);
+      vec3 slope=normalize(direction);
+      if(dot(slope,view)<0.) slope*=-1.;
+      vec3 sun=normalize(vec3(-.44,.79,.43));
+      float shine=pow(max(dot(slope,normalize(view+sun)),0.),28.);
+      float edge=pow(1.-max(0.,dot(slope,view)),2.6);
+      float light=.58+.56*max(0.,dot(slope,sun));
+      float belly=1.-smoothstep(-.174,.026,body.y);
+      float line=body.y-.026*cos(body.x*5.);
+      vec3 color, finColor;
+      if(species<.5){
+        color=mix(vec3(.008,.073,.258),vec3(.019,.56,.87),belly);
+        color=mix(color,vec3(1.,.045,.057),step(line,-.008)*step(body.x,.19));
+        color=mix(color,vec3(.055,1.42,1.86),1.-smoothstep(.024,.048,abs(line-.028)));
+        finColor=vec3(.94,.077,.102);
+      } else if(species<1.5){
+        color=mix(vec3(1.,.251,.009),vec3(1.3,.897,.193),belly);
+        color+=vec3(.45,.19,.024)*smoothstep(-.4,.1,body.x);
+        finColor=vec3(1.,.201,.024);
+      } else {
+        color=mix(vec3(1.3,.52,.073),vec3(.98,.97,.62),belly);
+        float bands=cos(20.2*body.x+body.y*3.4+.4*cos(body.y*8.));
+        color=mix(color,vec3(.003,.024,.056),smoothstep(.27,.58,bands)*step(body.x,.37));
+        finColor=vec3(1.,.61,.019);
+      }
+      vec2 scaleCoord=body.xy*vec2(37.,64.);
+      scaleCoord.x+=.5*mod(floor(scaleCoord.y),2.);
+      float scales=cos(length(fract(scaleCoord)-.5)*6.28)*.055;
+      color*=1.+scales;
+      color=mix(color,vec3(.049,.069,.068),.48*(1.-smoothstep(.002,.011,abs(body.x-.223-2.*body.y*body.y))));
+      if(membrane>.5){
+        float rays=cos(atan(body.y,body.x+.49)*27.);
+        color=finColor*(.84+.16*rays);
+      }
+      color=color*light+vec3(.61,.89,1.)*(shine*.64+edge*.38);
+      float eye=length((body.xy-vec2(.384,.039))*vec2(1.,1.05));
+      color=mix(color,vec3(1.1,.912,.46),1.-smoothstep(.051,.058,eye));
+      color=mix(color,vec3(.002,.006,.013),1.-smoothstep(.033,.043,eye));
+      color+=vec3(1.2)*(1.-smoothstep(.005,.014,distance(body.xy,vec2(.396,.054))));
+      gl_FragColor=vec4(submerged(color,length(cameraPosition-world)*.87),1.);${output}
+    }`,{side:THREE.DoubleSide});
+  const school = new THREE.InstancedMesh(fishGeometry(),fishSurface,capacity);
+  school.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  school.frustumCulled=false;
+  scene.add(school);
+  const motion=school.geometry.attributes.motion;
+  const fish=Array.from({length:capacity},(_,index)=>{
+    const group=index%3;
+    const position=vector(random(-9,9),random(-2.4,2.4)+(group-1)*1.04,random(-6.5,6.5));
+    const velocity=vector(group===1?-1:1,random(-.23,.23),random(-.48,.48)).normalize();
+    const rotation=new THREE.Quaternion().setFromUnitVectors(vector(1,0,0),velocity);
+    return {position,velocity,rotation,force:vector(),phase:random(0,tau),group,scale:random(.52,1.04),cruise:random(1.21,1.91)};
+  });
+  const crumbs=[];
+  const food=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.068,1), new THREE.MeshBasicMaterial({color:0xffc05a}),96);
+  food.frustumCulled=false;
+  scene.add(food);
+  const scarePoint=vector();
+  let scareUntil=-1;
+  const limits=vector(10.5,4.12,7.1);
+  const axes=['x','y','z'];
+  const separation=vector(),alignment=vector(),cohesion=vector(),delta=vector(),steer=vector();
+  const desired=new THREE.Quaternion(), facing=vector(), lateral=vector(), dorsal=vector();
+  const basis=new THREE.Matrix4(), worldUp=vector(0,1,0);
+  function simulate(step,elapsed) {
+    const time=worldTime.value;
+    for (let index=crumbs.length-1;index>=0;index--) {
+      const crumb=crumbs[index];
+      crumb.position.y-=elapsed*crumb.sink;
+      if (crumb.position.y < -4.1 || time>crumb.expiry) crumbs.splice(index,1);
+    }
+    for(let index=0;index<config.count;index++) {
+      const member=fish[index];
+      const {position,velocity,force,cruise,group}=member;
+      separation.setScalar(0); alignment.setScalar(0); cohesion.setScalar(0);
+      let neighbors=0;
+      for(let other=0;other<config.count;other++) {
+        if(index===other) continue;
+        const peer=fish[other];
+        delta.subVectors(position,peer.position);
+        const distSq=delta.lengthSq();
+        if(distSq>12.25) continue;
+        if(distSq<2.18) separation.addScaledVector(delta,(1-distSq/2.18)/Math.max(.038,distSq));
+        const weight=group===peer.group ? 1 : .23;
+        alignment.addScaledVector(peer.velocity,weight);
+        cohesion.addScaledVector(peer.position,weight);
+        neighbors+=weight;
+      }
+      force.copy(separation).multiplyScalar(2.57);
+      if(neighbors>0) {
+        alignment.divideScalar(neighbors).sub(velocity);
+        cohesion.divideScalar(neighbors).sub(position);
+        force.addScaledVector(alignment,1.06).addScaledVector(cohesion,config.cohesion*.007);
+      }
+      const heading=time*.42+group*2.1;
+      force.x+=.61*Math.cos(heading+position.z*.15);
+      force.y+=.38*Math.sin(time*.9+index*.38)+.48*Math.sin(heading+.27*position.x)+.22*(group-1);
+      force.z+=.54*Math.sin(heading+position.x*.17);
+      let nearest=49,target=null;
+      for(let slot=crumbs.length-1;slot>=0;slot--) {
+        const crumb=crumbs[slot];
+        const distSq=position.distanceToSquared(crumb.position);
+        if(distSq<.19) crumbs.splice(slot,1);
+        else if(distSq<nearest) {nearest=distSq;target=crumb.position;}
+      }
+      if(target) force.addScaledVector(steer.subVectors(target,position).normalize(),4.4);
+      if(time<scareUntil) {
+        steer.subVectors(position,scarePoint);
+        const strength=Math.max(0,1-steer.length()/6.5);
+        force.addScaledVector(steer.normalize(),strength*16);
+      }
+      for(const axis of axes) {
+        const margin=limits[axis]-Math.abs(position[axis]);
+        const band=axis==='y' ? 1.55 : 2.55;
+        if(margin<band) force[axis]-=Math.sign(position[axis])*(band-margin)**2*1.64;
+      }
+      force.clampLength(0,9);
+      const speed=velocity.length();
+      force.addScaledVector(velocity,(cruise-speed)*2/Math.max(.1,speed));
+    }
+    for(let index=0;index<config.count;index++) {
+      const member=fish[index];
+      const {position,velocity,force,rotation}=member;
+      velocity.addScaledVector(force,step).clampLength(.62,3.75);
+      position.addScaledVector(velocity,step);
+      for(const axis of axes) {
+        if(Math.abs(position[axis])>limits[axis]) {
+          position[axis]=Math.sign(position[axis])*limits[axis];
+          velocity[axis]=-Math.sign(position[axis])*Math.abs(velocity[axis])*.48;
+        }
+      }
+      facing.copy(velocity).normalize();
+      lateral.crossVectors(facing,worldUp).normalize();
+      dorsal.crossVectors(lateral,facing);
+      desired.setFromRotationMatrix(basis.makeBasis(facing,dorsal,lateral));
+      rotation.slerp(desired,1-Math.exp(-7.3*step));
+      member.phase+=step*(4.25+velocity.length()*3.2);
+    }
+  }
+  function syncInstances() {
+    school.count=config.count;
+    for(let index=0;index<school.count;index++) {
+      const member=fish[index];
+      stamp.position.copy(member.position);
+      stamp.quaternion.copy(member.rotation);
+      stamp.scale.setScalar(member.scale);
+      stamp.updateMatrix(); school.setMatrixAt(index,stamp.matrix);
+      motion.setXYZ(index,member.phase,Math.min(2.8,member.velocity.length()*config.speed),member.group);
+    }
+    motion.needsUpdate=true;
+    school.instanceMatrix.needsUpdate=true;
+    food.count=crumbs.length;
+    for(let index=0;index<crumbs.length;index++) {
+      const crumb=crumbs[index];
+      stamp.position.copy(crumb.position);
+      stamp.scale.setScalar(crumb.size);
+      stamp.updateMatrix(); food.setMatrixAt(index,stamp.matrix);
+    }
+    food.instanceMatrix.needsUpdate=true;
+  }
+
+  const picker = new THREE.Raycaster();
+  const cursor = new THREE.Vector2();
+  const hit = vector(), viewNormal = vector();
+  const waterPlane = new THREE.Plane();
+  const ripple = byId('ripple');
+  function interact(left, top) {
+    dirty=true;
+    cursor.set(2*left/innerWidth-1, 1-2*top/innerHeight);
+    picker.setFromCamera(cursor,camera);
+    waterPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(viewNormal),controls.target);
+    picker.ray.intersectPlane(waterPlane,hit);
+    let closest = Infinity;
+    for (let index=0; index<config.count; index++) {
+      const {position,scale} = fish[index];
+      const depth = position.distanceTo(camera.position);
+      if (depth < closest && picker.ray.distanceSqToPoint(position) < .29*scale*scale) {
+        closest = depth;
+        picker.ray.closestPointToPoint(position,hit);
+      }
+    }
+    for (const axis of axes) hit[axis] = clamp(hit[axis],.38-limits[axis],limits[axis]-.38);
+    if (config.feed) {
+      for (let pellet=0; pellet<8; pellet++) {
+        if (crumbs.length===food.instanceMatrix.count) crumbs.shift();
+        const position = vector(random(-.34,.34),random(-.12,.37),random(-.36,.36)).add(hit);
+        crumbs.push({position, sink:random(.55,1.05), expiry:worldTime.value+9, size:random(.68,1.32)});
+      }
+    } else {
+      scarePoint.copy(hit);
+      scareUntil=worldTime.value+1.15;
+    }
+    ripple.style.left=left+'px';
+    ripple.style.top=top+'px';
+    ripple.style.borderColor=config.feed ? '#ffdd9a' : '#8cfff3';
+    ripple.animate([
+      {transform:'translate(-50%,-50%) scale(.25)',opacity:.92},
+      {transform:`translate(-50%,-50%) scale(${config.feed ? 1.45 : 3.6})`,opacity:0}
+    ],{duration:540,easing:'ease-out'});
+  }
+  let press=null;
+  function cancelPress() {
+    if (!press) return;
+    clearInterval(press.timer);
+    press=null;
+  }
+  canvas.addEventListener('pointerdown',event=>{
+    cancelPress();
+    if (event.button!==0 || !event.isPrimary) return;
+    const {clientX:left,clientY:top,pointerId} = event;
+    press={left,top,pointerId,held:false,timer:setInterval(()=>{
+      press.held=true;
+      interact(left,top);
+    },200)};
+  });
+  canvas.addEventListener('pointermove',event=>{
+    if (press && Math.hypot(event.clientX-press.left,event.clientY-press.top)>6) cancelPress();
+  });
+  canvas.addEventListener('pointerup',event=>{
+    if (!press || press.pointerId!==event.pointerId) return;
+    if (!press.held) interact(press.left,press.top);
+    cancelPress();
+  });
+  canvas.addEventListener('pointercancel',cancelPress);
+  canvas.addEventListener('lostpointercapture',cancelPress);
+  addEventListener('blur',cancelPress);
+
+  let lastFrame=performance.now();
+  function frame(timestamp) {
+    const elapsed=clamp((timestamp-lastFrame)/1000,0,.085);
+    lastFrame=timestamp;
+    if (!config.paused) {
+      const duration=elapsed*config.speed;
+      const steps=Math.ceil(duration*50);
+      for(let index=0;index<steps;index++) {
+        worldTime.value+=elapsed/steps;
+        simulate(duration/steps,elapsed/steps);
+      }
+    }
+    controls.update();
+    if (!config.paused || dirty || school.count!==config.count) {
+      syncInstances();
+      renderer.render(scene,camera);
+      dirty=false;
+    }
+    requestAnimationFrame(frame);
+  }
+  frame(lastFrame);
+  message.hidden=true;
+}
+</script>
+</body>
+</html>
